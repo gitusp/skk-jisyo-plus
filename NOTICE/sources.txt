@@ -1,0 +1,33 @@
+SKK-JISYO.plus の出典
+
+・JMdict は James William Breen および Electronic Dictionary Research and Development Group（EDRDG）の辞書。一般語・表記・定型句に使用。SKK 形式版は KeenS/SKK_JISYO.wiktionary の SKK-JISYO.jmdict、定型句の読みと表記は jkindrix/japanese-language-data の expressions.json より。日本語版 Wiktionary の投稿者による語彙は KeenS の SKK-JISYO.wiktionary より。原資料を統合し、送り境界の別見出しを作成。
+https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project
+https://www.edrdg.org/edrdg/licence.html
+https://ja.wiktionary.org/
+https://github.com/KeenS/SKK_JISYO.wiktionary
+https://github.com/jkindrix/japanese-language-data
+該当加工データのライセンス CC BY-SA 4.0
+https://creativecommons.org/licenses/by-sa/4.0/
+
+・SKK-JISYO.edict2 は James William Breen、Electronic Dictionary Research and Development Group および SKK Development Team による英和辞書。リポジトリ原本の明示する CC BY-SA 3.0 に基づく。英字キーの小文字別名を追加した。原本ヘッダーを edict2-notice.txt に収録。
+https://github.com/skk-dev/dict/blob/master/SKK-JISYO.edict2
+https://creativecommons.org/licenses/by-sa/3.0/
+
+・Google Mozc のオープンソース辞書から読み・表記・品詞・コストを抽出。名詞と活用語の基本形、手修正の語彙を収録した。原本の Google、NAIST・ICOT、沖縄辞書の表示は Mozc-license.txt と Mozc-dictionary.txt を参照。
+https://github.com/google/mozc/tree/master/src/data
+
+・ニコニコ大百科およびピクシブ百科事典の共通見出し。ncaq/dic-nico-intersection-pixiv の Google IME 用ファイルを SKK に変換し、英数字表記には英字別名を追加した。生成元の説明と条件は次の通り。
+https://github.com/ncaq/dic-nico-intersection-pixiv#ライセンス
+https://dic.nicovideo.jp/
+https://dic.pixiv.net/
+
+・日本郵便株式会社「住所の郵便番号（1レコード1行、UTF-8形式）」。住所の結合、汎用町域の省略、ハイフン付き・なしの見出し作成を行った。
+https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html
+https://www.post.japanpost.jp/service/search/zipcode/download/utf-readme.html
+
+・個別追加語と複合語の規則は data/ に収録。今回追加した語彙と規則由来の辞書データは CC BY-SA 4.0 で利用できる。
+
+付属 SKK-JISYO.propernoun
+Copyright (C) 2003–2006 MITA Yuusuke and SKK Development Team.
+GNU General Public License version 2 or later. 原本のヘッダーを保持し、配布時の文字コードを UTF-8 に統一。独立した辞書として同梱。
+https://github.com/skk-dev/dict/blob/master/SKK-JISYO.propernoun
