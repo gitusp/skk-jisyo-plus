@@ -106,21 +106,65 @@ def moz_entries(directory):
         for (key, word), (cost, pos) in records.items():
             yield key, word, cost, pos
 
-def compounds(path):
-    groups = defaultdict(list)
-    for line in path.read_text().splitlines():
-        if not line.strip() or line.startswith("#"):
+def compounds(path, entries):
+    """Expand declared patterns using complete (reading, spelling) pairs."""
+    groups = defaultdict(dict)
+    patterns = []
+    inheritance = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
             continue
-        group, *pairs = line.split()
-        if len(pairs) % 2:
-            raise ValueError(line)
-        groups[group].extend(zip(pairs[::2], pairs[1::2]))
-    patterns = ("操作 文書","操作 帳票","対象 操作","対象 操作 文書","対象 操作 帳票",
-                "対象 文書","業種 業態","性質 性接尾","化語幹 化接尾","反復 操作")
+        group, *fields = line.split()
+        if group == "@連結" and len(fields) >= 2:
+            patterns.append(fields)
+        elif group in ("@語尾", "@実例") and len(fields) == 2:
+            inheritance.append((group, *fields))
+        elif group.startswith("@") or not fields or len(fields) % 2:
+            raise ValueError(f"{path}:{number}: {line}")
+        else:
+            groups[group].update(dict.fromkeys(zip(fields[::2], fields[1::2])))
+
+    names = set(groups) | {target for _, target, _ in inheritance}
     for pattern in patterns:
-        for sequence in itertools.product(*(groups[g] for g in pattern.split())):
-            if len(set(w for _, w in sequence)) == len(sequence):
-                yield "".join(k for k,_ in sequence), "".join(w for _,w in sequence)
+        for name in pattern:
+            if name not in names:
+                raise ValueError(f"{path}: 未定義のグループ {name}")
+
+    # Index literal endings before expanding. Newly generated candidates never
+    # become evidence for additional compounds in the same build.
+    endings = defaultdict(list)
+    for mode, target, source in inheritance:
+        if source not in groups:
+            raise ValueError(f"{path}: 語尾の定義がないグループ {source}")
+        for kana, spelling in groups[source]:
+            endings[kana[-1], spelling[-1]].append((mode, target, kana, spelling))
+
+    for key, candidates in entries.items():
+        if not KANA.fullmatch(key):
+            continue
+        for word in candidates:
+            for mode, target, kana, spelling in endings.get((key[-1], word[-1]), ()):
+                if not key.endswith(kana) or not word.endswith(spelling):
+                    continue
+                if mode == "@語尾":
+                    # Full dictionary readings can also be sentences and titles.
+                    # Extend productive families from uninflected nominal forms.
+                    if not re.fullmatch(r"[一-龯々ァ-ヺー]+", word):
+                        continue
+                    # E.g. 記憶容量, a dictionary word ending in 容量/ようりょう.
+                    groups[target][key, word] = None
+                else:
+                    # E.g. 供給過多 licenses 供給 only when きょうきゅう/供給
+                    # is also an independent dictionary entry.
+                    base = key[:-len(kana)]
+                    stem = word[:-len(spelling)]
+                    if len(stem) >= 2 and stem in entries.get(base, {}):
+                        groups[target][base, stem] = None
+
+    for pattern in patterns:
+        for sequence in itertools.product(*(groups[g] for g in pattern)):
+            if len({word for _, word in sequence}) == len(sequence):
+                yield "".join(key for key, _ in sequence), "".join(word for _, word in sequence)
 
 def postal(path):
     with zipfile.ZipFile(path) as archive:
@@ -172,6 +216,7 @@ def build(directory, rules=ROOT / "data"):
         for word in sorted(candidates, key=lambda w: (candidates[w][0],w)):
             add_word(key, word)
     del by_key
+    derived_compounds = list(compounds(rules / "compounds.tsv", entries))
     for filename in ("manual.tsv", "net.tsv"):
         for line in (directory / filename).read_text(encoding="utf-8-sig").splitlines():
             if line.startswith("#"):
@@ -189,7 +234,7 @@ def build(directory, rules=ROOT / "data"):
             add(key.lower(), word)
     for key, word in postal(directory / "post.zip"):
         add(key, word)
-    for key, word in compounds(rules / "compounds.tsv"):
+    for key, word in derived_compounds:
         add(key, word)
     return entries
 
@@ -201,6 +246,19 @@ CHECKS = {
     "1000001":"東京都千代田区千代田","100-0001":"東京都千代田区千代田",
     "にんてんどう":"任天堂","nintendo":"任天堂","i18n":"国際化","ぬいかつ":"ぬい活"
 }
+
+CHECKS.update({
+    "ぶそく":"不足", "あくりょくぶそく":"握力不足", "えんざんりょうかた":"演算量過多",
+    "しゅつりょくぶそく":"出力不足", "しゅつりょくふそく":"出力不足",
+    "ばりきぶそく":"馬力不足", "ばりきふそく":"馬力不足", "しゅつりょくかた":"出力過多",
+    "きおくようりょうぶそく":"記憶容量不足", "しょりのうりょくぶそく":"処理能力不足",
+    "たいいきぶそく":"帯域不足", "ざいこかた":"在庫過多",
+    "よさんちょうか":"予算超過", "はいそうちえん":"配送遅延",
+    "そうしんしっぱい":"送信失敗", "こうしんもれ":"更新漏れ",
+    "やきじかん":"焼き時間", "むらしじかん":"蒸らし時間", "たいりょくていか":"体力低下",
+    "ざんだかかくにん":"残高確認", "むだんさつえい":"無断撮影",
+    "おりあいをつける":"折り合いをつける", "おりあいをつk":"折り合いを付",
+})
 
 def validate(entries):
     for key, word in CHECKS.items():
