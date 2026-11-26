@@ -30,7 +30,7 @@ macSKK では設定の「辞書」から辞書フォルダを開き、展開し�
 
 ## 更新
 
-Python 3.9 以降でリポジトリ直下から実行する。依存パッケージ、API キー、アカウント登録は不要。
+GitHub の **Actions → Update dictionaries → Run workflow** を押すと、配布元から取り直し、検証を通った ZIP をリポジトリに反映する。ローカルで更新する場合は Python 3.9 以降でリポジトリ直下から実行する。依存パッケージ、API キー、アカウント登録は不要。
 
 ```sh
 python3 update.py
