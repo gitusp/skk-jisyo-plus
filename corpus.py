@@ -28,6 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 KANA = re.compile(r"[ぁ-ゖー]+")
 KANJI = re.compile(r"[一-龯々]")
+KATAKANA = re.compile(r"[ァ-ヺー]+")
 NOMINAL = re.compile(r"[一-龯々〆ヵヶァ-ヺーぁ-ゖ]+")
 
 # ---- 取り出し -------------------------------------------------------------
@@ -174,23 +175,45 @@ def variants(reading, position):
 
 
 def part_readings(part, position, readings, tail, head):
-    """部品の読みと、その位置での割合。根拠が足りなければ空。"""
+    """部品の読みとその位置での割合、その位置での実例の数。根拠が足りなければ読みは空。"""
     stats = (tail if position else head).get(part)
     if stats and len(part) > 1 and part in readings:
         # 語の部品は、その語自身の読みに音変化を加えたものだけを認める。
         allowed = set().union(*(variants(r, position) for r in readings[part]))
         stats = Counter({r: c for r, c in stats.items() if r in allowed})
+    total = sum(stats.values()) if stats else 0
     if stats:
         # 1字の部品は読みが割れやすい（時：じ／どき、後：ご／あと）ので強い根拠を求める。
-        total = sum(stats.values())
         ranked = stats.most_common()
         need, share = (10, 0.7) if len(part) == 1 else (3, 0.5)
         if total >= need and ranked[0][1] >= total * share:
-            return [(r, c / total) for r, c in ranked if c >= total / 5][:2]
+            return [(r, c / total) for r, c in ranked if c >= total / 5][:2], total
     known = readings.get(part, ())
     if len(part) > 1 and len(known) == 1:
-        return [(next(iter(known)), 1.0)]
-    return []   # 1字の部品と、読みの割れる語は位置ごとの実例が要る
+        return [(next(iter(known)), 1.0)], total
+    return [], total   # 1字の部品と、読みの割れる語は位置ごとの実例が要る
+
+
+# 連結語のその位置に一度も現れない2字以上の部品は、読みが1つでも確かさを割り引く。
+# 「各家族」を 各家＋族（かくいえぞく）、「元高官」を 元高＋官（もとだかかん）と分けないため。
+UNSEEN = 0.9
+
+
+def name_suffix(seg, i, names):
+    """家名・人名の後の語尾の読み。辞書の連結語の「〜家」は作家・画家の か が多いが、
+    片仮名の名の後では け（ブルボン家）。姓にもなる語の後（長尾家・木工家）は け と か の両方を付ける。
+    片仮名の後の「山」は、外国の山（エレバス山）の さん と、和語（サル山）の やま の両方を付ける。"""
+    if i != len(seg) - 1 or i == 0:
+        return None
+    before, part = seg[i - 1], seg[i]
+    katakana = KATAKANA.fullmatch(before)
+    if part == "家" and katakana:
+        return [("け", 1.0)]
+    if part == "家" and before in names:
+        return [("け", 1.0), ("か", 1.0)]
+    if part == "山" and katakana:
+        return [("さん", 1.0), ("やま", 1.0)]
+    return None
 
 
 _LOOSE = str.maketrans("ぢづ", "じず")
@@ -236,16 +259,22 @@ def segmentations(word, readings, maxpieces=4, maxlen=10):
     return best[len(word)] or []
 
 
-def compose(word, readings, tail, head):
-    """word の読みと分け方。各部品の読みの割合の積が最も大きい分け方を使う。"""
+def compose(word, readings, tail, head, names=frozenset()):
+    """word の読みと分け方。各部品の読みの割合の積が最も大きい分け方を使う。names は姓の表記。"""
     best = None
     for seg in segmentations(word, readings):
         if len(seg) < 2:
             continue
-        options = [part_readings(p, i, readings, tail, head) for i, p in enumerate(seg)]
+        options, score = [], 1.0
+        for i, part in enumerate(seg):
+            option = name_suffix(seg, i, names)
+            if option is None:
+                option, seen = part_readings(part, i, readings, tail, head)
+                if option and len(part) > 1 and not seen:
+                    score *= UNSEEN
+            options.append(option)
         if not all(options):
             continue
-        score = 1.0
         for option in options:
             score *= option[0][1]
         rank = score, -sum(len(p) == 1 for p in seg)

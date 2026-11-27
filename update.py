@@ -144,9 +144,14 @@ def moz_entries(directory, spellings, common, kinds=None):
                     continue
                 key, left, right, cost, word = fields[:5]
                 if (kinds is not None and left == right and KANA.fullmatch(key)
-                        and KATAKANA.fullmatch(word) and defs[left][0] == "名詞"
-                        and defs[left][1] != "固有名詞"):
-                    kinds["カタカナ語"].add((key, word))   # 連結語の部品の読みにだけ使う
+                        and KATAKANA.fullmatch(word) and defs[left][0] == "名詞"):
+                    if defs[left][1] != "固有名詞":
+                        kinds["カタカナ語"].add((key, word))   # 連結語の部品の読みにだけ使う
+                        # 普通名詞として一般的な語（グループ・ヒロイン）。人名はコストが高い（アメリア 6654）。
+                        if int(cost) < COMMON_COST:
+                            kinds["一般的なカタカナ語"].add(word)
+                    elif defs[left][2] == "地域":
+                        kinds["カタカナの地名"].add(word)   # フランス・ミシガン
                 if not KANA.fullmatch(key) or not KANJI.search(word) or re.search(r"[\s/;\[\]()#]",word):
                     continue
                 spellings.add(word)
@@ -160,9 +165,8 @@ def moz_entries(directory, spellings, common, kinds=None):
                             kinds["副詞・連体詞"].add(word)   # 同じ・少し・偶然
                         if head[0] == "名詞":
                             kinds["固有名詞" if head[1] == "固有名詞" else "普通名詞"].add(word)
-                            # 姓の「当時」「一部」は、副詞的な普通名詞の用法を打ち消さない。
-                            if head[1] != "固有名詞":
-                                kinds["副詞可能" if head[1] == "副詞可能" else "副詞可能以外"].add(word)
+                            if head[1] == "副詞可能":
+                                kinds["副詞可能"].add(word)
                             if head[1] == "サ変接続":
                                 kinds["サ変"].add(word)
                             if head[1] != "接尾":
@@ -624,7 +628,7 @@ def okuri_blocks(merged, okuri):
 CORPUS_MIN = 5
 # 「〜時・〜後・〜中」「〜方面・〜以外・〜最大」のように、前の語を選ばずに付いて句を作る
 # 字と語。L の採録基準（「青山方面」「〜以外」「〜全部」）でも一語としない。
-PHRASE_TAILS = set("時後前中内上下外間頃際等側毎")
+PHRASE_TAILS = set("時後前中内上下外間頃際等側毎初")
 PHRASE_TAIL_WORDS = ("以前", "以後", "以降", "以来", "以外", "以上", "以下", "以内", "方面", "方向",
                      "付近", "周辺", "全体", "全部", "全域", "出身", "所属", "在住", "最大", "最小",
                      "最高", "最低", "最長", "最短", "最多", "最少", "最強", "最初", "最後", "向け",
@@ -636,10 +640,32 @@ PHRASE_TAIL_WORDS = ("以前", "以後", "以降", "以来", "以外", "以上",
                      # 時期（開業当初・閉館時点・弥生末期・連載終盤・リーグ戦前半・決戦前日・四月下旬）
                      "当初", "時点", "初期", "末期", "前半", "後半", "序盤", "終盤",
                      "前日", "当日", "前夜", "上旬", "中旬", "下旬", "初旬", "近辺", "最悪", "最良",
-                     # 数や「の」が続く語（メジャー通算・政界屈指）と、述語（同社在籍・大統領在任）
-                     "通算", "屈指", "在籍", "在任", "在学")
+                     # 数や「の」が続く語（メジャー通算・政界屈指・業界有数）と、述語（同社在籍・大統領在任）
+                     "通算", "屈指", "有数", "在籍", "在任", "在学",
+                     # 範囲の中での順位と位置（町内最古・球団史上最年少・成績最下位・アフリカ最南端）。
+                     # 「〜初」（球界初・同校初）は1字の語尾に入れている。
+                     "最古", "最新", "最年少", "最年長", "最上位", "最下位", "最先端",
+                     "最北端", "最南端", "最東端", "最西端", "現在",
+                     # 範囲の中の方角と周り（広東省北部・南国市中心部・関節周囲・太平洋沿岸）と時期（配信時期）。
+                     # 北西部・南東部 なども含む。
+                     "北部", "南部", "東部", "西部", "中部", "中央部", "中心部", "周囲", "沿岸", "時期")
+# 副詞的に使う語のうち、辞書の複合語の前部にも出るので phrase_heads の基準では拾えないが、
+# 抜き取りでは8割以上が句だった語（若干変更・現在確認・最近体調・常時サングラス・一番有名）。
+# すぐ後ろの1字と合わせて辞書の語になるもの（一方向・一方的・現在地・最近傍・一切経・従来型・一番星）は
+# その語の頭なので除かない。
+PHRASE_HEAD_WORDS = ("若干", "現在", "最近", "常時", "一番", "場合", "全員", "一切", "半ば", "一方",
+                     "以前", "今後", "将来", "従来", "毎回", "毎週", "一時期")
 # 最後の1字の部品が、位置を表す語（機体横・本殿奥・ゴール左）なら句。
 PHRASE_TAIL_PARTS = set("横奥左右脇隣")
+# 数と助数詞（数名・一本・二人・数百人・数年・数回）。名詞の後に付けば句（若者数名・ナイフ一本・
+# 壮士数百人）。第・全・毎の付く数（第二部・全五回）、日付（三月十五日）、語の一部の「数」（奇数年・
+# 複数回）は除く。「数・何」で始まる数は、動作の名詞の前に付いても句（数年勤務・数回殴打・何回連続）。
+# 具体的な数は語を作ることが多い（十年戦争・一日契約・百回記念）。
+QUANTITY = re.compile(r"(?:数|何|[一二三四五六七八九十百千万]+|数[十百千万]+|十数)"
+                      r"(?:人|名|つ|本|台|枚|冊|個|匹|頭|羽|隻|機|件|回|度|年|ヶ月|か月|カ月|ヵ月|日|週間|"
+                      r"時間|分|秒|社|校|店|軒|曲|作|話|試合|点|カ国|か国|ヶ国|ヵ国)")
+QUANTITY_END = re.compile(f"(?:{QUANTITY.pattern})$")
+NOT_COUNTED = re.compile(r"[第全毎同準各数何一二三四五六七八九十百千万年月奇偶整複少多半]$")
 
 # 断片とみなす前後の文字の偏り。「お茶の|水女子大学」は直前2字が、「随時務|める」は直後の
 # 1字がほぼ決まっている。本当の語の前後には助詞や句読点を除いてもいろいろな字が来る。
@@ -648,21 +674,36 @@ FRAGMENT_RIGHT = 0.5
 # 外国の人名の片側を含む語（クロード・|ガニオン監督、娘セシリー|・…）とみなす割合。
 # 片仮名で始まる語の直前、片仮名で終わる語の直後が・＝である記事の割合を見る。
 NAME_JOINED = 0.5
+# 人を表す語と外国の人名の組（娘アメリア・父サンデーサイレンス・哲学者キケロ、ピアース博士・ドゴール将軍）。
+# 実文で片仮名の人名の前によく付く語と、後によく付く肩書き（多くは Mozc の 名詞,接尾可能,人名）と配役の「役」
+# （クマール役。一般的な片仮名語の ヒロイン役・エース役 は残る）。
+# 片仮名の側が地名（フランス大統領）なら残し、Mozc で一般的な普通名詞（画家グループ・監督デビュー）なら
+# 人名の継ぎ目（・＝）が隣に来る記事が2割未満のとき残す。
+NAME_BEFORE = set("父 母 娘 息子 妻 夫 兄 弟 姉 妹 長男 次男 三男 長女 次女 祖父 祖母 叔父 叔母 伯父 孫 甥 姪 "
+                  "父親 母親 恋人 友人 未亡人 王妃 妃 王女 皇后 皇太子 国王 皇帝 女王 君主 宰相 首相 大統領 "
+                  "将軍 司令官 指揮官 艦長 監督 映画監督 主人公 画家 詩人 作家 小説家 劇作家 作曲家 建築家 "
+                  "彫刻家 歴史家 哲学者 数学者 物理学者 化学者 天文学者 古生物学者 探検家 政治家 実業家 "
+                  "弁護士 医師 宣教師 司教 司祭 神父 牧師 祭司 皇妃 女優 俳優 歌手 巨匠 指導者 旧姓 本名".split())
+NAME_AFTER = set("大統領 首相 外相 長官 知事 判事 博士 医師 神父 牧師 枢機卿 騎手 夫妻 "
+                 "将軍 元帥 提督 大将 中将 少将 大佐 中佐 少佐 大尉 中尉 軍曹 艦長 司令 司令官 役".split())
+NAME_JOINED_LOW = 0.2
+# Mozc のコストがこれ未満の片仮名の普通名詞は、一般的な語とみなす（ヒロイン 4567、人名のアメリア 6654）。
+COMMON_COST = 6000
 
 def phrase_heads(words, spellings, kinds):
     """実文では多くの語の前に付くのに、辞書の複合語の前部にはほとんど現れない語のうち、
-    副詞的なもの（初めて・対して・結局・全て・当時・同じ・近い）。これで始まる語は句とみなす。"""
+    副詞的なもの（初めて・対して・結局・全て・当時・同じ・近い・以降）。これで始まる語は句とみなす。
+    Mozc で副詞的にも使う名詞は、ほかの名詞の用法（以降・多数 の 名詞,一般）があっても数える。"""
     def head(word):
         for i in range(2, len(word) - 1):
             if word[:i] in spellings and word[i:] in spellings:
                 return word[:i]
     seen = Counter(filter(None, map(head, words)))
     lexical = Counter(filter(None, map(head, spellings)))
-    adverbial = kinds["副詞可能"] - kinds["副詞可能以外"]
     # 名詞の接尾としてだけ載る用法（近い の「〜近い」）は、形容詞の「近い」を名詞にしない。
     other = kinds["名詞以外"] - kinds["接尾以外の名詞"]
     return {h for h, n in seen.items() if n >= 100 and lexical[h] < 0.02 * n
-            and (h in adverbial or h in other or h in kinds["副詞・連体詞"]
+            and (h in kinds["副詞可能"] or h in other or h in kinds["副詞・連体詞"]
                  or re.search(r"[てでくにず]$", h))}
 
 def prefix_only(kinds, tail, head):
@@ -673,16 +714,41 @@ def prefix_only(kinds, tail, head):
         return sum(stats.get(char, {}).values())
     return {c for c in kinds["接頭詞"] - kinds["接尾"] if count(tail, c) < 0.25 * count(head, c)}
 
+def name_and_role(word, joined_left, joined_right, kinds):
+    """人を表す語と外国の人名の組（娘アメリア・ピアース博士）か。"""
+    m = re.fullmatch(r"([一-龯々]+)([ァ-ヺー]{2,})", word)
+    if m and m.group(1) in NAME_BEFORE:
+        name, joined = m.group(2), joined_right
+    else:
+        m = re.fullmatch(r"([ァ-ヺー]{2,})([一-龯々]+)", word)
+        if not (m and m.group(2) in NAME_AFTER):
+            return False
+        name, joined = m.group(1), joined_left
+    if name in kinds["カタカナの地名"]:
+        return False
+    return joined >= NAME_JOINED_LOW or name not in kinds["一般的なカタカナ語"]
+
+def counted(word, kinds):
+    """数と助数詞を含む句（若者数名・壮士数百人、数年勤務・数回殴打）か。"""
+    m = QUANTITY_END.search(word)
+    if m and m.start() >= 2 and not NOT_COUNTED.search(word[:m.start()]):
+        return True
+    m = QUANTITY.match(word)
+    return (bool(m) and word[0] in "数何" and len(word) - m.end() >= 2
+            and word[m.end():] in kinds["サ変"])
+
 def corpus_words(rows, lexicon, kinds, known_words, exclude):
     """Wikipedia の本文に出た、辞書が丸ごと持たない語に読みを付ける。
 
     部品は名詞として使える表記に限る（「撃退する為」「丸い棒」のような句を除く）。1字の部品は
     語の先頭か末尾に1つまで。読みは記事冒頭に書かれた読みを優先し、なければ部品の辞書の読みと、
     部品が前後に付くときの読みの実例から組み立てる。根拠の足りない語は採らない。次も除く。
-    - 副詞的な語で始まる句（初めて動画・対して手術）と、前後の文字が決まっている断片
+    - 副詞的な語で始まる句（初めて動画・対して手術・若干変更）と、前後の文字が決まっている断片
     - 姓＋名の形の語、固有名詞だけに使う部品を含む語（geo・station・propernoun の範囲）
-    - 時間・空間の字や「方面・以外・同様」で終わる語、サ変動詞の活用（減少し・損傷し手術）
-    - 語の前にだけ付く字で終わる切れ端（学会第・運行無）、外国の人名の片側を含む語（ガニオン監督）
+    - 時間・空間の字や「方面・以外・同様・最古・北部・〜初」で終わる語、サ変動詞の活用（減少し・損傷し手術）
+    - 数と助数詞を含む句（若者数名・数年勤務）
+    - 語の前にだけ付く字で終わる切れ端（学会第・運行無）、外国の人名の片側を含む語（ガニオン監督）、
+      人を表す語と外国の人名の組（娘アメリア・ピアース博士）
     - 語の仮名を含まない読み（トンカ豆 → もしくは）
     - data/corpus-exclude.tsv の語（「*」で始まる行はその文字列を含む語）"""
     readings = corpus.index(lexicon)
@@ -692,6 +758,7 @@ def corpus_words(rows, lexicon, kinds, known_words, exclude):
     nouns = {w: r for w, r in readings.items() if w not in other and not KANA.fullmatch(w)}
     spellings = {w for w in readings if len(w) >= 2} | {w for w in known_words if len(w) >= 2}
     heads = tuple(phrase_heads([row[0] for row in rows], spellings, kinds))
+    family = frozenset(kinds["姓"])   # 長尾家 の け
     # 語の前にだけ付く字（学会第）と位置の字（機体横）。最後の1字の部品がこれなら除く。
     tail_parts = prefix_only(kinds, tail, head) | PHRASE_TAIL_PARTS
     parts_excluded = tuple(w[1:] for w in exclude if w.startswith("*"))
@@ -708,16 +775,22 @@ def corpus_words(rows, lexicon, kinds, known_words, exclude):
             continue
         if (word in readings or word in exclude or word[-1] in PHRASE_TAILS
                 or word.endswith(PHRASE_TAIL_WORDS) or word.startswith(heads)
+                or any(word.startswith(h) and word[:len(h) + 1] not in spellings for h in PHRASE_HEAD_WORDS)
                 or left >= FRAGMENT_LEFT or right >= FRAGMENT_RIGHT
                 or not corpus.NOMINAL.fullmatch(word)):
             continue
         if (KATAKANA.match(word) and joined_left >= NAME_JOINED
-                or KATAKANA.fullmatch(word[-1]) and joined_right >= NAME_JOINED):
+                or KATAKANA.fullmatch(word[-1]) and joined_right >= NAME_JOINED
+                or name_and_role(word, joined_left, joined_right, kinds)):
             continue
-        keys, parts = corpus.compose(word, nouns, tail, head)
+        if counted(word, kinds):
+            continue
+        keys, parts = corpus.compose(word, nouns, tail, head, family)
         if lead and corpus.spells_out(word, lead):
-            # 記事に書かれた読みを使う。組み立てた読みと違えば記事の読みが正しい。
-            keys = [lead]
+            # 記事に書かれた読みを使う。組み立てた読みと違えば記事の読みが正しい。ただし組み立てた
+            # 読みが記事の読みを頭か尾に含んで長ければ、記事の読みは表記の一部にだけ付いている
+            # （'''株式会社産業再生機構'''（さんぎょうさいせいきこう）、全国保証株式会社）。
+            keys = [k for k in keys if len(k) > len(lead) and (k.startswith(lead) or k.endswith(lead))] or [lead]
             if not parts:
                 segs = corpus.segmentations(word, nouns)
                 parts = segs[0] if segs else ()
@@ -763,6 +836,11 @@ CHECKS.update({
     "さいていようけん":"最低要件", "さいしょうようけん":"最小要件", "けんげんふよ":"権限付与",
     "じどうしょうにん":"自動承認", "そしょうようけん":"訴訟要件", "がいとうぎょう":"該当行",
     "ぜんけし":"全消し", "ぜんけs":"全消", "ざしょうじこ":"座礁事故", "しきんかくほ":"資金確保",
+    # 分け方と家名の読み、記事冒頭の読みが表記の一部にだけ付く語。人を表す語と一般的な片仮名語・地名の組は残る
+    "かくかぞく":"各家族", "もとこうかん":"元高官", "もーがんけ":"モーガン家", "とりぐらふさん":"トリグラフ山",
+    "かぶしきがいしゃさんぎょうさいせいきこう":"株式会社産業再生機構",
+    "がかぐるーぷ":"画家グループ", "ふらんすだいとうりょう":"フランス大統領", "えーすやく":"エース役",
+    "げんざいちじょうほう":"現在地情報", "いちにちけいやく":"一日契約",
     # SKK の接尾辞・接頭辞変換用の見出し
     ">ぶそく":"不足", ">しっぱい":"失敗", "むだん>":"無断", ">しゃ":"社",
     # L から取り込んだ語と、「っ」の送りの扱い
@@ -790,6 +868,14 @@ ABSENT = [
     # 外国の人名の片側を含む語と、記事冒頭の読みの取り違え
     ("がにおんかんとく", "ガニオン監督"), ("むすめせしりー", "娘セシリー"), ("もしくは", "トンカ豆"),
     ("けっこうぜんじつ", "決行前日"),
+    # 人を表す語と外国の人名の組、数と助数詞を含む句、範囲の中での順位、副詞的な語で始まる句
+    ("むすめあめりあ", "娘アメリア"), ("ぴあーすはかせ", "ピアース博士"), ("わかものすうめい", "若者数名"),
+    ("すうねんきんむ", "数年勤務"), ("ちょうないさいこ", "町内最古"), ("きゅうかいはつ", "球界初"),
+    ("いごさっかかつどう", "以後作家活動"), ("じゃっかんへんこう", "若干変更"), ("かんとんしょうほくぶ", "広東省北部"),
+    ("くまーるやく", "クマール役"),
+    # 分け方と家名の読み、記事冒頭の読みの誤り
+    ("かくいえぞく", "各家族"), ("もとだかかん", "元高官"), ("もーがんか", "モーガン家"),
+    ("さんぎょうさいせいきこう", "株式会社産業再生機構"),
 ]
 
 def validate(main, wiki, blocks):
