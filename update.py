@@ -162,8 +162,10 @@ def moz_entries(directory, spellings, common, kinds=None):
                 if left == right:
                     lemma = head[0] in ("動詞","形容詞") and head[5] == "基本形"
                     noun = head[0] == "名詞"
-                    if kinds is not None and lemma and head[0] == "動詞" and head[4].startswith("一段"):
-                        kinds["一段"].add((key, word))
+                    if kinds is not None and lemma and head[0] == "動詞":
+                        kinds["動詞"].add((key, word, head[4]))   # 活用の型（五段動詞・一段・カ変・クル…）
+                        if head[4].startswith("一段"):
+                            kinds["一段"].add((key, word))
                 else:
                     lemma = False
                     noun = compound_noun(head, tail, word)
@@ -385,6 +387,7 @@ def build(directory, rules=ROOT / "data", corpus_path=None, used=None):
         old = by_key[key].get(word)
         if old is None or cost < old[0]:
             by_key[key][word] = (cost, pos)
+    mozc_spellings = set(evidence)
     for key, candidates in by_key.items():
         for word in sorted(candidates, key=lambda w: (candidates[w][0],w)):
             add_word(key, word)
@@ -454,7 +457,7 @@ def build(directory, rules=ROOT / "data", corpus_path=None, used=None):
     forms.update((k, w) for k, b in entries.items() if KANA.fullmatch(k) for w in b)
     okuri = okuri_kana(set(entries) | set(lmap),
                        lambda key: list(entries.get(key, {})) + [w for w, _ in lmap.get(key, ())],
-                       forms, kinds["一段"])
+                       forms, kinds["一段"], kinds["動詞"], mozc_spellings, kinds["名詞以外"])
     # どの仮名で送る形も原本にない「…t」の候補（「すべt /失言/」など）は、L のものを除いて捨てる。
     unsupported = {(k, w) for k, b in entries.items() if re.fullmatch(r"[ぁ-ゖー]+t", k)
                    for w in b if not okuri.get((k, w)) and (k, w) not in in_l}
@@ -494,16 +497,78 @@ def build(directory, rules=ROOT / "data", corpus_path=None, used=None):
 # 「…t」の見出しで送りの最初に来る仮名。
 T_ROW = "たちつてと"
 
-def okuri_kana(keys, candidates, forms, ichidan):
+def okuri_kana(keys, candidates, forms, ichidan, verbs=(), mozc=(), nonnoun=()):
     """「…t」の見出しの各候補が、どの仮名で始まる送りを取るか。「すべt」なら全・総は「て」、
     滑は「っ」（滑って）。た行で送る形（全て・当たる・且つ）は原本の読みと表記の組から、
-    一段動詞の語幹（食べ・居・着）は「て・た」、つ・う・る で終わる五段動詞と「行く」は「っ」。"""
+    一段動詞の語幹（食べ・居・着）は「て・た」、つ・う・る で終わる五段動詞と「行く」は「っ」。
+
+    動詞かどうかと活用の型は Mozc の動詞（verbs: 読み・表記・活用の型）で決める。句は末尾の
+    動詞で決める（弁が立つ → 立つ、涙が出る → 出る）。Mozc が動詞以外としてだけ持つ表記
+    （mozc に表記があり動詞でない: 且つ・有難う・早く）は送りを足さない。Mozc にない形だけ
+    語尾から推定する。名詞の交ぜ書き（花托 の 花たく）は送りとみなさない。nonnoun は Mozc が
+    名詞以外として持つ表記（平たい）で、同じ読みの漢字表記（平体）があっても送りとみなす。"""
+    by_word = defaultdict(set)
+    for key, word, conj in verbs:
+        by_word[word].add((key, conj))
+
+    def conjugations(key, word):
+        """末尾の動詞の活用の型。読みも合う動詞を優先し、なければ表記だけで引く。"""
+        tails = [word[i:] for i in range(len(word)) if i == 0 or not KANA.fullmatch(word[i])]
+        for tail in tails:
+            found = {conj for k, conj in by_word.get(tail, ()) if key.endswith(k)}
+            if found:
+                return found
+        for tail in tails:
+            if KANJI.search(tail) and tail in by_word:
+                return {conj for _, conj in by_word[tail]}
+        return None
+
+    def sends(stem, word, ending):
+        key, form = stem + ending, word + ending
+        conj = conjugations(key, form)
+        if conj is None:
+            if form in mozc:
+                return set()       # Mozc では動詞でない（且つ・有難う・早く）
+            # Mozc にない形は語尾から推定する。
+            if ending == "る":
+                return set("てた") if re.search(r"[いきぎしじちにひびみりえけげせぜてねへべめれ]$", word) else {"っ"}
+            if ending == "う":
+                return set() if set(word) & set("問請乞恋訪給") else {"っ"}
+            if ending == "く":
+                return {"っ"} if stem[-1] in "いゆ" else set()
+            return set()           # 「…つ」は下の表記の組から「つ」だけ付く
+        out = set()
+        for c in conj:
+            if ending == "る" and c.startswith(("一段", "カ変")):
+                out |= set("てた")
+            elif c.startswith(("五段", "四段", "ラ変")):
+                if ending == "つ":
+                    out |= set(T_ROW + "っ")
+                elif ending == "る":
+                    out.add("っ")
+                # 問う・請う・乞う・恋う・訪う・給う は「問うて」と送る。Mozc は 言う（ゆう）も
+                # ウ音便とするが「言って」と送るので、活用の型でなく字で分ける。
+                elif ending == "う" and not set(word) & set("問請乞恋訪給"):
+                    out.add("っ")
+                elif ending == "く" and ("促音便" in c or stem[-1] in "いゆ" and word[-1] in "行逝往"):
+                    out.add("っ")    # 行く・成り行く
+        return out
+
+    by_key = defaultdict(set)
+    for key, word in forms:
+        by_key[key].add(word)
     stems = defaultdict(set, {("き", "来"): set("てた"), ("し", "為"): set("てた")})
     for key, word in forms:
         for i in range(1, len(key)):
             rest = key[i:]
             if key[i] in T_ROW and len(word) > len(rest) and word.endswith(rest) and KANA.fullmatch(rest):
-                stems[key[:i], word[:-len(rest)]].add(key[i])
+                head = word[:-len(rest)]
+                # 交ぜ書き（花托 の 花たく）は送りではない。
+                if word not in nonnoun and any(
+                        len(w) > len(head) and w.startswith(head) and re.fullmatch(r"[一-龯々]+", w[len(head):])
+                        for w in by_key[key]):
+                    continue
+                stems[key[:i], head].add(key[i])
     found = {}
     for key in keys:
         if not re.fullmatch(r"[ぁ-ゖー]+t", key):
@@ -511,18 +576,12 @@ def okuri_kana(keys, candidates, forms, ichidan):
         stem = key[:-1]
         for word in candidates(key):
             kana = set(stems.get((stem, word), ()))
-            ichi = (stem + "る", word + "る") in ichidan or (
-                re.search(r"[いきぎしじちにひびみりえけげせぜてねへべめれ]$", word)
-                and (stem + "る", word + "る") in forms)
-            if ichi:
+            if (stem + "る", word + "る") in ichidan:
                 kana |= set("てた")
-            elif (stem + "つ", word + "つ") in forms:
-                kana |= set(T_ROW + "っ")
-            elif ((stem + "る", word + "る") in forms
-                  # 問う・請う・乞う・恋う・訪う・給う は「問うて」と送る。
-                  or (stem + "う", word + "う") in forms and not set(word) & set("問請乞恋訪給")
-                  or stem[-1] in "いゆ" and (stem + "く", word + "く") in forms):
-                kana.add("っ")
+            else:
+                for ending in "つるうく":
+                    if (stem + ending, word + ending) in forms:
+                        kana |= sends(stem, word, ending)
             found[key, word] = kana
     return found
 
@@ -661,7 +720,11 @@ CHECKS.update({
 })
 
 # 送り仮名ブロック。（見出し, 送り仮名, そのブロックに入る候補）
-BLOCK_CHECKS = [("すべt", "て", "全"), ("すべt", "っ", "滑"), ("おもt", "っ", "思"), ("かt", "っ", "買")]
+BLOCK_CHECKS = [("すべt", "て", "全"), ("すべt", "っ", "滑"), ("おもt", "っ", "思"), ("かt", "っ", "買"),
+                ("かt", "つ", "且"), ("かt", "て", "勝"), ("かt", "っ", "駆")]
+# 入ってはいけないブロック。且つ は動詞でなく、花たく は 花托 の交ぜ書き、出る は一段。
+BLOCK_ABSENT = [("かt", "っ", "且"), ("かt", "た", "且"), ("かt", "て", "且"), ("かt", "た", "花"),
+                ("なおかt", "っ", "尚且"), ("なみだがでt", "っ", "涙が出")]
 
 # 入れてはいけない組。L の誤登録、根拠のない直積、句の途中での送り、送りの根拠のない …t。
 ABSENT = [
@@ -676,6 +739,9 @@ def validate(main, wiki, blocks):
     for key, kana, word in BLOCK_CHECKS:
         if word not in dict(blocks.get(key, ())).get(kana, ()):
             raise ValueError(f"検証失敗 {key} の [{kana}] ブロックに {word} がない")
+    for key, kana, word in BLOCK_ABSENT:
+        if word in dict(blocks.get(key, ())).get(kana, ()):
+            raise ValueError(f"検証失敗 {key} の [{kana}] ブロックに {word} は入れない")
     for key, word in CHECKS.items():
         if word not in words(key):
             raise ValueError(f"検証失敗 {key} → {word}")
