@@ -25,6 +25,13 @@ https://dic.pixiv.net/
 https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html
 https://www.post.japanpost.jp/service/search/zipcode/download/utf-readme.html
 
+・日本語版 Wikipedia の記事本文（CC BY-SA 4.0）から数えた語の文書頻度を data/corpus.tsv に収録。SKK-JISYO.L が丸ごと持たない語のうち、所定の記事数以上に出た語の表記と記事数だけを持ち、本文は含まない。読みは上記の原本にある部品の読みから組み立てた。
+https://ja.wikipedia.org/
+https://dumps.wikimedia.org/jawiki/
+
+・SKK-JISYO.L と SKK-JISYO.wrong（SKK Development Team、GPL-2.0 以降）は、L と重複する組・誤登録の除外と、連結語の根拠となる表記の照合にだけ使い、語彙・読みは収録していない。
+https://github.com/skk-dev/dict
+
 ・個別追加語と複合語の規則は data/ に収録。今回追加した語彙と規則由来の辞書データは CC BY-SA 4.0 で利用できる。
 
 付属 SKK-JISYO.propernoun
