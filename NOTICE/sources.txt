@@ -29,7 +29,7 @@ https://dic.pixiv.net/
 https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html
 https://www.post.japanpost.jp/service/search/zipcode/download/utf-readme.html
 
-・日本語版 Wikipedia の記事本文（CC BY-SA 4.0）から、SKK-JISYO.L が丸ごと持たない語の記事数・前後の文字の偏り・記事冒頭に書かれた読みを data/corpus.tsv に収録し、SKK-JISYO.plus.wikipedia の語に使った。本文は含まない。冒頭に読みのない語は、上記の原本にある部品の読みから読みを組み立てた。
+・日本語版 Wikipedia の記事本文（CC BY-SA 4.0）から、SKK-JISYO.L が丸ごと持たない語の記事数・前後の文字の偏り・記事冒頭に書かれた読み・前後に人名の継ぎ目（・＝）が来る割合を data/corpus.tsv に収録し、SKK-JISYO.plus.wikipedia の語に使った。本文は含まない。冒頭に読みのない語は、上記の原本にある部品の読みから読みを組み立てた。
 https://ja.wikipedia.org/
 https://dumps.wikimedia.org/jawiki/
 
