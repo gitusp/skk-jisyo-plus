@@ -17,6 +17,7 @@ import json
 import multiprocessing as mp
 import os
 import re
+import shutil
 import sys
 import tempfile
 import zipfile
@@ -32,9 +33,11 @@ NOMINAL = re.compile(r"[一-龯々〆ヵヶァ-ヺーぁ-ゖ]+")
 # ---- 取り出し -------------------------------------------------------------
 N = r"[一-龯々〆ヵヶァ-ヺー]"
 RUN = re.compile(N + r"+")
-# 引き継ぎ資料・取り扱い説明書・承認待ち・確認済み。助詞になりやすい仮名では切る。
+# 引き継ぎ資料・取り扱い説明書・承認待ち・確認済み・全消し。助詞になりやすい仮名では切る。
 OKURI = r"[ぁぃいぅうぇえぉおきぎくぐけげこごさざしじすずせぜそぞちぢっつづてどぬばぱびぴぶぷべぺぼぽまみむめゃゅょらりるれろん]"
-TRAIL = r"[ちみりきぎけげえめれべじびい]"
+# 語末の送り仮名（承認待ち・確認済み・全消し・取り寄せ）。「記載し|た」のような活用の途中は、
+# 後ろに続く文字の偏り（corpus.tsv の4列目）で除く。
+TRAIL = r"[ちみりきぎけげえめれべじびいしせ]"
 OKU = re.compile(N + r"+(?:" + OKURI + r"{1,2}" + N + r"+)+" + TRAIL + r"?|" + N + r"+" + TRAIL)
 NUMBER = re.compile(r"[0-9A-Za-z０-９Ａ-Ｚａ-ｚ]")
 
@@ -53,17 +56,41 @@ def clean(text):
     return re.sub(r"<[^>]+>", "", text)
 
 
-def tokens(text):
-    """記事中の語の候補。数字・英字に続く「年以降」のような連なりは数えない。"""
+SPACES = str.maketrans("\t\n\r", "   ")
+
+
+def contexts(text):
+    """記事中の語の候補と、その直前2字・直後1字。数字・英字に続く「年以降」のような
+    連なりは数えない。"""
     found = set()
     for pattern in (RUN, OKU):
         for m in pattern.finditer(text):
             word = m.group().lstrip("ー")
-            if m.start() > 0 and NUMBER.match(text[m.start() - 1]):
+            start = m.end() - len(word)
+            if start > 0 and NUMBER.match(text[start - 1]):
                 continue
             if 2 <= len(word) <= 14 and KANJI.search(word):
-                found.add(word)
+                left = text[max(0, start - 2):start].translate(SPACES)
+                right = text[m.end():m.end() + 1].translate(SPACES)
+                found.add((word, left, right))
     return found
+
+
+def tokens(text):
+    """記事中の語の候補。"""
+    return {word for word, _, _ in contexts(text)}
+
+
+# 記事冒頭で太字の見出し語に添えた読み：'''最低賃金'''（さいていちんぎん）
+LEAD = re.compile(r"'''([^'\n]{2,30}?)'''\s*[（(]([^）)\n]{1,80})[）)]")
+
+
+def leads(text):
+    for m in LEAD.finditer(text[:3000]):
+        title = m.group(1).strip()
+        reading = re.sub(r"[\s・]", "", re.split(r"[、，,;；/／：:]", m.group(2))[0])
+        if NOMINAL.fullmatch(title) and KANJI.search(title) and KANA.fullmatch(reading) and len(reading) >= 2:
+            yield title, reading
 
 
 # ---- 辞書 -----------------------------------------------------------------
@@ -209,11 +236,18 @@ def compose(word, readings, tail, head):
 
 # ---- scan -----------------------------------------------------------------
 BUCKETS = 32
+# 語の切れ目とみなす文字。前後の文字の偏りを数えるときは数えない。
+BOUNDARY = set(" \t、。，．,.・：:；;！？!?「」『』（）()[]【】〈〉《》\"'“”‘’|=*#…〜~/")
+# 語の後に普通に続く文字（助詞・助動詞・サ変の活用）。後ろの偏りを数えるときに除く。
+FOLLOW = BOUNDARY | set("のはがをにでともへやかよねなだすさしせ")
 
 
 def worker(index_, known, work, queue, results):
-    files = [gzip.open(work / f"{index_:02}-{b:02}.gz", "wt", encoding="utf-8", compresslevel=3)
-             for b in range(BUCKETS)]
+    def opened(name):
+        return gzip.open(work / name, "wt", encoding="utf-8", compresslevel=3)
+    words = [opened(f"W{index_:02}-{b:02}.gz") for b in range(BUCKETS)]
+    around = [opened(f"C{index_:02}-{b:02}.gz") for b in range(BUCKETS)]
+    titles = opened(f"R{index_:02}.gz")
     docs = covered = uncovered = 0
     while True:
         batch = queue.get()
@@ -221,15 +255,32 @@ def worker(index_, known, work, queue, results):
             break
         for raw in batch:
             docs += 1
-            for word in tokens(clean(html.unescape(raw))):
+            raw = html.unescape(raw)
+            for title, reading in leads(raw):
+                titles.write(f"{title}\t{reading}\n")
+            seen = set()
+            for word, left, right in contexts(clean(raw)):
+                first = word not in seen
+                seen.add(word)
                 if word in known:
-                    covered += 1
-                else:
+                    covered += first
+                    continue
+                b = zlib.crc32(word.encode()) % BUCKETS
+                if first:
                     uncovered += 1
-                    files[zlib.crc32(word.encode()) % BUCKETS].write(word + "\n")
-    for f in files:
+                    words[b].write(word + "\n")
+                around[b].write(f"{word}\t{left}\t{right}\n")
+    for f in words + around + [titles]:
         f.close()
     results.put((docs, covered, uncovered))
+
+
+def share(counter, skip):
+    """数えない文字を除いて、最も多い前後の文字が全体に占める割合。断片の語は
+    「お茶の|水女子大学」「随時務|める」のように特定の文字にほぼ固定される。"""
+    total = sum(counter.values())
+    top = max((c for k, c in counter.items() if k and not (set(k) & skip)), default=0)
+    return top / total if total else 0.0
 
 
 def articles(stream):
@@ -262,9 +313,12 @@ def articles(stream):
 
 
 def scan(args):
-    known = {word for _, word in read_dictionary(args.l)}
-    with tempfile.TemporaryDirectory(dir=args.work) as tmp:
-        work = Path(tmp)
+    # 作業データは数え終わるまで残す。--count-only なら走査を飛ばし、残したデータを数え直す。
+    work = Path(args.work or tempfile.gettempdir()) / "corpus-scan"
+    if not args.count_only:
+        known = {word for _, word in read_dictionary(args.l)}
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True)
         ctx = mp.get_context("fork")
         queue, results = ctx.Queue(maxsize=args.workers * 4), ctx.Queue()
         procs = [ctx.Process(target=worker, args=(i, known, work, queue, results))
@@ -286,36 +340,63 @@ def scan(args):
         totals = [sum(t) for t in zip(*(results.get() for _ in procs))]
         for p in procs:
             p.join()
-        rows = []
-        for b in range(BUCKETS):
-            counts = Counter()
-            for part in work.glob(f"*-{b:02}.gz"):
-                with gzip.open(part, "rt", encoding="utf-8") as f:
-                    counts.update(line.rstrip("\n") for line in f)
-            rows.extend((w, c) for w, c in counts.items() if c >= args.min_df)
+        (work / "totals.json").write_text(json.dumps(totals))
+    totals = json.loads((work / "totals.json").read_text())
+    readings = defaultdict(Counter)
+    for part in work.glob("R*.gz"):
+        with gzip.open(part, "rt", encoding="utf-8") as f:
+            for line in f:
+                cols = line.rstrip("\n").split("\t")
+                if len(cols) == 2:
+                    readings[cols[0]][cols[1]] += 1
+    rows = []
+    for b in range(BUCKETS):
+        counts = Counter()
+        for part in work.glob(f"W*-{b:02}.gz"):
+            with gzip.open(part, "rt", encoding="utf-8") as f:
+                counts.update(line.rstrip("\n") for line in f)
+        keep = {w for w, c in counts.items() if c >= args.min_df}
+        left, right = defaultdict(Counter), defaultdict(Counter)
+        for part in work.glob(f"C*-{b:02}.gz"):
+            with gzip.open(part, "rt", encoding="utf-8") as f:
+                for line in f:
+                    cols = line.rstrip("\n").split("\t")
+                    if len(cols) == 3 and cols[0] in keep:
+                        left[cols[0]][cols[1]] += 1
+                        right[cols[0]][cols[2]] += 1
+        for word in keep:
+            lead = readings.get(word)
+            rows.append((word, counts[word], share(left[word], BOUNDARY),
+                         share(right[word], FOLLOW), lead.most_common(1)[0][0] if lead else ""))
+        del counts, left, right
     rows.sort(key=lambda r: (-r[1], r[0]))
     with open(args.output, "w", encoding="utf-8", newline="\n") as f:
-        f.write(f"# 日本語版 Wikipedia {totals[0]:,} 記事のうち、SKK-JISYO.L が丸ごと持たない語の文書頻度"
-                f"（{args.min_df} 以上）。L 収録語の出現 {totals[1]:,}、未収録語の出現 {totals[2]:,}。\n")
-        for word, count in rows:
-            f.write(f"{word}\t{count}\n")
+        f.write(f"# 日本語版 Wikipedia {totals[0]:,} 記事のうち、SKK-JISYO.L が丸ごと持たない語。"
+                f"列は 語・記事数（{args.min_df} 以上）・直前2字の偏り・直後1字の偏り・記事冒頭の読み。"
+                f"L 収録語の出現 {totals[1]:,}、未収録語の出現 {totals[2]:,}。\n")
+        for word, count, l, r, reading in rows:
+            f.write(f"{word}\t{count}\t{l:.2f}\t{r:.2f}\t{reading}\n")
+    if not args.keep_work:
+        shutil.rmtree(work, ignore_errors=True)
     print(f"{len(rows):,} 語を {args.output} に書いた", file=sys.stderr)
 
 
 # ---- report ---------------------------------------------------------------
-def load_corpus(path):
+def load_corpus(path, full=False):
+    """corpus.tsv の (語, 記事数)。full なら (語, 記事数, 前の偏り, 後の偏り, 冒頭の読み)。"""
     rows = []
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if line and not line.startswith("#"):
-            word, count = line.split("\t")
-            rows.append((word, int(count)))
+            cols = line.split("\t") + ["0", "0", ""]
+            row = cols[0], int(cols[1]), float(cols[2]), float(cols[3]), cols[4]
+            rows.append(row if full else row[:2])
     return rows
 
 
 def report(args):
     """corpus.tsv の語（L 未収録）を、plus で丸ごと引けるか、部品に分けられるかで数える。"""
     rows = [(w, c) for w, c in load_corpus(args.corpus) if c >= args.min_df]
-    pairs = list(read_dictionary(args.l))
+    pairs = list(read_dictionary(args.l)) if args.l else []
     if args.plus:
         pairs += read_dictionary(args.plus)
     spellings = {word for _, word in pairs}
@@ -336,7 +417,7 @@ def report(args):
         kinds[kind] += count
         if len(examples[kind]) < args.top:
             examples[kind].append(f"{word}({count})")
-    name = "L+plus" if args.plus else "L"
+    name = " + ".join(Path(p).name for p in (args.l, args.plus) if p)
     print(f"L が丸ごと持たない {len(rows):,} 語（文書頻度 {args.min_df} 以上、のべ {total:,} 記事）を {name} で引く")
     for kind, count in kinds.most_common():
         print(f"  {kind}: {count / total:.1%}")
@@ -346,8 +427,8 @@ def report(args):
 
 
 def check(args):
-    """手元の文章で抜けを調べる。L+plus で丸ごと引けない語を出現の多い順に示す。"""
-    pairs = list(read_dictionary(args.l))
+    """手元の文章で抜けを調べる。plus で丸ごと引けない語を出現の多い順に示す。"""
+    pairs = list(read_dictionary(args.l)) if args.l else []
     if args.plus:
         pairs += read_dictionary(args.plus)
     spellings = {word for _, word in pairs}
@@ -366,20 +447,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     s = sub.add_parser("scan", help="ダンプから語の文書頻度を数える")
-    s.add_argument("--l", required=True, help="SKK-JISYO.L（gzip 可）")
+    s.add_argument("--l", help="SKK-JISYO.L（gzip 可）。走査するときは必須")
     s.add_argument("--output", default=ROOT / "data" / "corpus.tsv")
     s.add_argument("--min-df", type=int, default=3)
     s.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
-    s.add_argument("--work", default=None, help="一時ファイルの置き場所")
+    s.add_argument("--work", default=None, help="作業データの置き場所（数え終わると消す）")
+    s.add_argument("--count-only", action="store_true", help="走査を飛ばし、残った作業データを数え直す")
+    s.add_argument("--keep-work", action="store_true", help="数え終わっても作業データを消さない")
     r = sub.add_parser("report", help="corpus.tsv の語の抜けを数える")
-    r.add_argument("--l", required=True)
-    r.add_argument("--plus", help="dist/skk-jisyo-plus.zip など")
+    r.add_argument("--l", help="比べる辞書（以前の版を L と比べるときなど）")
+    r.add_argument("--plus", default=ROOT / "dist" / "skk-jisyo-plus.zip")
     r.add_argument("--corpus", default=ROOT / "data" / "corpus.tsv")
     r.add_argument("--min-df", type=int, default=5)
     r.add_argument("--top", type=int, default=100)
     c = sub.add_parser("check", help="手元の文章（UTF-8）の語の抜けを調べる")
     c.add_argument("files", nargs="+")
-    c.add_argument("--l", required=True)
+    c.add_argument("--l", help="併せて引く辞書（以前の版の plus を L と比べるときなど）")
     c.add_argument("--plus", default=ROOT / "dist" / "skk-jisyo-plus.zip")
     c.add_argument("--top", type=int, default=100)
     args = parser.parse_args()

@@ -1,4 +1,9 @@
-SKK-JISYO.plus の出典
+SKK-JISYO.plus と SKK-JISYO.plus.wikipedia の出典とライセンス
+
+配布する2つの辞書は SKK-JISYO.L を取り込んでいるため、GNU General Public License version 3 以降（GPL-3.0-or-later、全文は GPL-3.0.txt）で配布する。下記の原本のうち CC BY-SA 4.0 のものは GPLv3 への片方向の互換性により、CC BY-SA 3.0 のものは 4.0 での翻案を経て、許諾型・パブリックドメインのものはそのまま組み込んでいる。各原本の表示は以下と同梱のファイルの通り。
+
+・SKK-JISYO.L（SKK Development Team ほか、GPL-2.0 以降）。候補と注釈、数値変換・プログラム実行の候補を L の並びのまま収録した。L の編纂で誤登録とされた組（SKK-JISYO.wrong）を除き、「…t」の見出しに送り仮名ブロック（「っ」で送る候補と た行で送る候補の区別）を付けた。原本のヘッダーを SKK-JISYO.L-header.txt に収録。
+https://github.com/skk-dev/dict
 
 ・JMdict は James William Breen および Electronic Dictionary Research and Development Group（EDRDG）の辞書。一般語・表記・定型句に使用。SKK 形式版は KeenS/SKK_JISYO.wiktionary の SKK-JISYO.jmdict、定型句の読みと表記は jkindrix/japanese-language-data の expressions.json より。日本語版 Wiktionary の投稿者による語彙は KeenS の SKK-JISYO.wiktionary より。原資料を統合し、送り境界の別見出しを作成。
 https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project
@@ -6,14 +11,13 @@ https://www.edrdg.org/edrdg/licence.html
 https://ja.wiktionary.org/
 https://github.com/KeenS/SKK_JISYO.wiktionary
 https://github.com/jkindrix/japanese-language-data
-該当加工データのライセンス CC BY-SA 4.0
-https://creativecommons.org/licenses/by-sa/4.0/
+CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/
 
 ・SKK-JISYO.edict2 は James William Breen、Electronic Dictionary Research and Development Group および SKK Development Team による英和辞書。リポジトリ原本の明示する CC BY-SA 3.0 に基づく。英字キーの小文字別名を追加した。原本ヘッダーを edict2-notice.txt に収録。
 https://github.com/skk-dev/dict/blob/master/SKK-JISYO.edict2
 https://creativecommons.org/licenses/by-sa/3.0/
 
-・Google Mozc のオープンソース辞書から読み・表記・品詞・コストを抽出。名詞と活用語の基本形、手修正の語彙を収録した。原本の Google、NAIST・ICOT、沖縄辞書の表示は Mozc-license.txt と Mozc-dictionary.txt を参照。
+・Google Mozc のオープンソース辞書から読み・表記・品詞・コストを抽出。名詞と活用語の基本形、名詞の連結語、手修正の語彙を収録した。原本の Google、NAIST・ICOT、沖縄辞書の表示は Mozc-license.txt と Mozc-dictionary.txt を参照。
 https://github.com/google/mozc/tree/master/src/data
 
 ・ニコニコ大百科およびピクシブ百科事典の共通見出し。ncaq/dic-nico-intersection-pixiv の Google IME 用ファイルを SKK に変換し、英数字表記には英字別名を追加した。生成元の説明と条件は次の通り。
@@ -25,16 +29,10 @@ https://dic.pixiv.net/
 https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html
 https://www.post.japanpost.jp/service/search/zipcode/download/utf-readme.html
 
-・日本語版 Wikipedia の記事本文（CC BY-SA 4.0）から数えた語の文書頻度を data/corpus.tsv に収録。SKK-JISYO.L が丸ごと持たない語のうち、所定の記事数以上に出た語の表記と記事数だけを持ち、本文は含まない。読みは上記の原本にある部品の読みから組み立てた。
+・日本語版 Wikipedia の記事本文（CC BY-SA 4.0）から、SKK-JISYO.L が丸ごと持たない語の記事数・前後の文字の偏り・記事冒頭に書かれた読みを data/corpus.tsv に収録し、SKK-JISYO.plus.wikipedia の語に使った。本文は含まない。冒頭に読みのない語は、上記の原本にある部品の読みから読みを組み立てた。
 https://ja.wikipedia.org/
 https://dumps.wikimedia.org/jawiki/
 
-・SKK-JISYO.L と SKK-JISYO.wrong（SKK Development Team、GPL-2.0 以降）は、L と重複する組・誤登録の除外と、連結語の根拠となる表記の照合にだけ使い、語彙・読みは収録していない。
-https://github.com/skk-dev/dict
+・SKK-JISYO.propernoun（MITA Yuusuke and SKK Development Team、GPL-2.0 以降）は、併用を前提に重複する組の除外にだけ使い、収録していない。
 
-・個別追加語と複合語の規則は data/ に収録。今回追加した語彙と規則由来の辞書データは CC BY-SA 4.0 で利用できる。
-
-付属 SKK-JISYO.propernoun
-Copyright (C) 2003–2006 MITA Yuusuke and SKK Development Team.
-GNU General Public License version 2 or later. 原本のヘッダーを保持し、配布時の文字コードを UTF-8 に統一。独立した辞書として同梱。
-https://github.com/skk-dev/dict/blob/master/SKK-JISYO.propernoun
+・個別追加語と複合語の規則は data/ に収録。

@@ -10,7 +10,7 @@ import re
 import tempfile
 import urllib.request
 import zipfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import corpus
@@ -77,11 +77,17 @@ def source_dictionary(path):
                 yield key, candidate
 
 INFLECTED = set("うくぐすずつぬふぶぷむるい")
+# 名詞の送り仮名になる仮名（全消し・承認待ち・手続き・取り寄せ）。漢字の直後の1字だけを送りにする。
+NOUN_OKURI = set("ちみりきぎけげえめれべじびしせ")
 
 def boundaries(key, word):
-    """送りあり見出し。終止形の語だけを、正則の位置（最後の漢字の直後）、
-    語尾1字の前、「ない」の前で区切る。どこで区切っても元の表記に戻る。"""
-    if not KANA.fullmatch(key) or not KANJI.search(word) or key[-1] not in INFLECTED:
+    """送りあり見出し。終止形の語は、正則の位置（最後の漢字の直後）、語尾1字の前、
+    「ない」の前で区切る。送り仮名1字で終わる名詞（全消し → ぜんけs /全消/）は、その1字を
+    送りにする。どこで区切っても元の表記に戻る。"""
+    if not KANA.fullmatch(key) or not KANJI.search(word):
+        return
+    noun = key[-1] not in INFLECTED
+    if noun and key[-1] not in NOUN_OKURI:
         return
     tail = 0
     while (tail < min(len(key), len(word)) - 1 and key[-tail - 1] == word[-tail - 1]
@@ -89,7 +95,7 @@ def boundaries(key, word):
         tail += 1
     # 「靄が/かかる」「新年明けまして…ござい/ます」のように、句の途中まで
     # 送りにする見出しは作らない。L でも反対の多い送り位置補正に当たる。
-    if not 1 <= tail <= 4:
+    if not 1 <= tail <= 4 or noun and tail != 1:
         return
     sizes = {1}
     if tail <= 3:
@@ -152,9 +158,12 @@ def moz_entries(directory, spellings, common, kinds=None):
                         kinds["名詞" if head[0] == "名詞" else "名詞以外"].add(word)
                         if head[0] == "名詞":
                             kinds["固有名詞" if head[1] == "固有名詞" else "普通名詞"].add(word)
+                            kinds["副詞可能" if head[1] == "副詞可能" else "副詞可能以外"].add(word)
                 if left == right:
                     lemma = head[0] in ("動詞","形容詞") and head[5] == "基本形"
                     noun = head[0] == "名詞"
+                    if kinds is not None and lemma and head[0] == "動詞" and head[4].startswith("一段"):
+                        kinds["一段"].add((key, word))
                 else:
                     lemma = False
                     noun = compound_noun(head, tail, word)
@@ -306,8 +315,27 @@ def postal(path):
                 yield code[:3] + "-" + code[3:], address
 
 def reference(directory):
-    """利用者が plus と併せて引く辞書（L と同梱の propernoun）の読みと表記の組。"""
+    """L と propernoun の読みと表記の組。"""
     return {pair for name in ("L", "proper") for pair in source_dictionary(directory / name)}
+
+def l_entries(path):
+    """L の見出しと候補を、L の並びのまま注釈つきで返す。数値変換（#）やプログラム実行の
+    候補もそのまま残す。送り仮名ブロック（[…]）は使わない。"""
+    entries = {}
+    for line in read_text(path).splitlines():
+        if line.startswith(";") or " /" not in line or not line.endswith("/"):
+            continue
+        key, body = line.split(" /", 1)
+        candidates = []
+        for item in body[:-1].split("/"):
+            if item.startswith("["):
+                break
+            word, _, note = item.partition(";")
+            if word:
+                candidates.append((word, note or None))
+        if candidates:
+            entries[key] = candidates
+    return entries
 
 class Recorder(set):
     """照合された表記を記録する集合。corpus.tsv を使う語だけに絞るときに使う。"""
@@ -366,10 +394,10 @@ def build(directory, rules=ROOT / "data", corpus_path=None, used=None):
              if not line.startswith("#") and line.count("\t") >= 1]
     pairs = [(key, word) for key, word in pairs if key and word]
     known = reference(directory)
-    attested = [word for word, count in corpus.load_corpus(corpus_path or rules / "corpus.tsv")
-                if count >= CORPUS_MIN]
+    rows = [row for row in corpus.load_corpus(corpus_path or rules / "corpus.tsv", full=True)
+            if row[1] >= CORPUS_MIN]
+    attested = [row[0] for row in rows]
     # 生成の根拠は原本の表記と実文の語だけ。生成した語を次の根拠にはしない。
-    # L は根拠に使うが複製しない。
     for bucket in entries.values():
         evidence.update(bucket)
     evidence.update(word for _, word in pairs)
@@ -381,18 +409,20 @@ def build(directory, rules=ROOT / "data", corpus_path=None, used=None):
     if used is not None:
         used |= evidence.hits
     del evidence
-    # 読みの組み立てと接辞の読みは plus 自身の原本から学ぶ（L の読みは使わない）。
-    # Mozc のカタカナ語は収録しないが、データ・クラブのような部品の読みに使う。
+    # 読みの組み立てと接辞の読みは、L を含む原本から学ぶ。Mozc のカタカナ語は収録しないが、
+    # データ・クラブのような部品の読みに使う。
     lexicon = [(k, w) for k, b in entries.items() if KANA.fullmatch(k) for w in b]
-    lexicon += sorted(kinds["カタカナ語"])
+    lexicon += sorted(kinds["カタカナ語"]) + sorted(p for p in known if KANA.fullmatch(p[0]))
     words = defaultdict(set)
     for key, word in lexicon:
         words[key].add(word)
     derived_affixes = list(affixes(common, words))
-    derived_corpus = list(corpus_words(attested, lexicon, kinds))
+    exclude = {line.split("\t")[0] for line in (rules / "corpus-exclude.tsv").read_text(encoding="utf-8").splitlines()
+               if line and not line.startswith("#")}
+    derived_corpus = list(corpus_words(rows, lexicon, kinds, {w for _, w in known}, exclude))
     if used is not None:
         used |= {word for _, word in derived_corpus}
-    del words, common, lexicon
+    del words, common, lexicon, rows
     for key, word in pairs:
         add(key, word)
         if word.isascii() and word.isalnum() and any(c.isalpha() for c in word):
@@ -403,27 +433,119 @@ def build(directory, rules=ROOT / "data", corpus_path=None, used=None):
             add(key.lower(), word)
     for key, word in postal(directory / "post.zip"):
         add(key, word)
-    for key, word in derived_compounds + derived_affixes + derived_corpus:
+    for key, word in derived_compounds + derived_affixes:
         add(key, word)
+    # 実文の語は別ファイル（SKK-JISYO.plus.wikipedia）に書く。他の原本にもある組は本体に残す。
+    lmap = l_entries(directory / "L")
+    wiki = defaultdict(list)
+    for pair in derived_corpus:
+        for key, word in [pair] + list(boundaries(*pair)):
+            if word not in entries.get(key, {}) and all(w != word for w, _ in lmap.get(key, ())) \
+                    and (word, None) not in wiki[key]:
+                wiki[key].append((word, None))
 
-    # L と propernoun で引ける組、L の編纂で誤登録とされた組を除く。words.tsv の指定は残す。
+    # 誤登録（SKK-JISYO.wrong）と、L にはなく同梱しない propernoun にある組を除く。
+    # words.tsv の指定は残す。
     wrong = set(source_dictionary(directory / "wrong"))
+    in_l = {(key, word) for key, candidates in lmap.items() for word, _ in candidates}
+    proper = set(source_dictionary(directory / "proper")) - in_l
+    # 「…t」の見出しの候補が、どの仮名で送る形か（て・た…か、「っ」か）。
+    forms = set(known) | set(kinds["一段"])
+    forms.update((k, w) for k, b in entries.items() if KANA.fullmatch(k) for w in b)
+    okuri = okuri_kana(set(entries) | set(lmap),
+                       lambda key: list(entries.get(key, {})) + [w for w, _ in lmap.get(key, ())],
+                       forms, kinds["一段"])
+    # どの仮名で送る形も原本にない「…t」の候補（「すべt /失言/」など）は、L のものを除いて捨てる。
+    unsupported = {(k, w) for k, b in entries.items() if re.fullmatch(r"[ぁ-ゖー]+t", k)
+                   for w in b if not okuri.get((k, w)) and (k, w) not in in_l}
     removed = defaultdict(int)
-    for key in list(entries):
-        for word in list(entries[key]):
-            pair = key, word
-            if pair in explicit:
-                continue
-            reason = "wrong" if pair in wrong else "known" if pair in known else None
-            if reason:
-                del entries[key][word]
-                removed[reason] += 1
-        if not entries[key]:
-            del entries[key]
-    print(f"L・propernoun と重複 {removed['known']:,} 組、誤登録 {removed['wrong']:,} 組を除外 / "
+    for pair in wrong | proper | unsupported:
+        key, word = pair
+        if pair not in explicit and word in entries.get(key, {}):
+            del entries[key][word]
+            removed["wrong" if pair in wrong else "proper" if pair in proper else "unsupported"] += 1
+
+    # 候補の順は words.tsv の指定 → L → その他の原本・生成語。
+    merged = {}
+    for key in set(entries) | set(lmap):
+        bucket = entries.get(key, {})
+        out, seen = [], set()
+        notes = dict(lmap.get(key, ()))
+        def push(word, note):
+            if word not in seen:
+                seen.add(word)
+                out.append((word, note))
+        for word in bucket:
+            if (key, word) in explicit:
+                push(word, notes.get(word))
+        for word, note in lmap.get(key, ()):
+            push(word, note)
+        for word in bucket:
+            push(word, None)
+        if out:
+            merged[key] = out
+    blocks = okuri_blocks(merged, okuri)
+    print(f"誤登録 {removed['wrong']:,} 組、propernoun と重複 {removed['proper']:,} 組、"
+          f"送りの根拠のない …t {removed['unsupported']:,} 組を除外 / 送り仮名ブロック {len(blocks):,} 見出し / "
           f"連結語 {len(set(derived_compounds)):,} 組、接辞 {len(derived_affixes):,} 組、"
-          f"実文の語 {len(derived_corpus):,} 組を生成")
-    return entries
+          f"実文の語 {sum(map(len, wiki.values())):,} 組を生成")
+    return merged, dict(wiki), blocks
+
+# 「…t」の見出しで送りの最初に来る仮名。
+T_ROW = "たちつてと"
+
+def okuri_kana(keys, candidates, forms, ichidan):
+    """「…t」の見出しの各候補が、どの仮名で始まる送りを取るか。「すべt」なら全・総は「て」、
+    滑は「っ」（滑って）。た行で送る形（全て・当たる・且つ）は原本の読みと表記の組から、
+    一段動詞の語幹（食べ・居・着）は「て・た」、つ・う・る で終わる五段動詞と「行く」は「っ」。"""
+    stems = defaultdict(set, {("き", "来"): set("てた"), ("し", "為"): set("てた")})
+    for key, word in forms:
+        for i in range(1, len(key)):
+            rest = key[i:]
+            if key[i] in T_ROW and len(word) > len(rest) and word.endswith(rest) and KANA.fullmatch(rest):
+                stems[key[:i], word[:-len(rest)]].add(key[i])
+    found = {}
+    for key in keys:
+        if not re.fullmatch(r"[ぁ-ゖー]+t", key):
+            continue
+        stem = key[:-1]
+        for word in candidates(key):
+            kana = set(stems.get((stem, word), ()))
+            ichi = (stem + "る", word + "る") in ichidan or (
+                re.search(r"[いきぎしじちにひびみりえけげせぜてねへべめれ]$", word)
+                and (stem + "る", word + "る") in forms)
+            if ichi:
+                kana |= set("てた")
+            elif (stem + "つ", word + "つ") in forms:
+                kana |= set(T_ROW + "っ")
+            elif ((stem + "る", word + "る") in forms
+                  # 問う・請う・乞う・恋う・訪う・給う は「問うて」と送る。
+                  or (stem + "う", word + "う") in forms and not set(word) & set("問請乞恋訪給")
+                  or stem[-1] in "いゆ" and (stem + "く", word + "く") in forms):
+                kana.add("っ")
+            found[key, word] = kana
+    return found
+
+def okuri_blocks(merged, okuri):
+    """「っ」で送る候補と た行で送る候補が同じ「…t」に混ざる見出しに、送り仮名ブロックを付ける。
+    macSKK などは送り仮名が一致するブロックの候補を先に出すので、「すべ*て」では全・総が、
+    「すべ*って」では滑が先に出る。"""
+    blocks = {}
+    for key, candidates in merged.items():
+        if not re.fullmatch(r"[ぁ-ゖー]+t", key):
+            continue
+        sends = {word: set(okuri.get((key, word), ())) for word, _ in candidates}
+        # L の注釈で旧字・異体字とされた字（總;「総」の旧字）は、もとの字と同じ仮名で送る。
+        for word, note in candidates:
+            m = re.search(r"「(.+?)」の(?:旧字|異体字)", note or "")
+            if m and m.group(1) in sends:
+                sends[word] |= sends[m.group(1)]
+        kinds = set().union(*sends.values())
+        if "っ" not in kinds or not kinds & set(T_ROW):
+            continue
+        blocks[key] = [(kana, [w for w, _ in candidates if kana in sends[w]]) for kana in "っ" + T_ROW]
+        blocks[key] = [(kana, words) for kana, words in blocks[key] if words]
+    return blocks
 
 # 実文の語は、この数以上の記事に出たものを採る。
 CORPUS_MIN = 5
@@ -432,27 +554,66 @@ CORPUS_MIN = 5
 PHRASE_TAILS = set("時後前中内上下外間頃際等側毎")
 PHRASE_TAIL_WORDS = ("以前", "以後", "以降", "以来", "以外", "以上", "以下", "以内", "方面", "方向",
                      "付近", "周辺", "全体", "全部", "全域", "出身", "所属", "在住", "最大", "最小",
-                     "最高", "最低", "最長", "最短", "最多", "最少", "最強", "最初", "最後", "向け")
+                     "最高", "最低", "最長", "最短", "最多", "最少", "最強", "最初", "最後", "向け",
+                     "同様", "並み", "自体", "程度", "多数", "向き", "自身")
 
-def corpus_words(attested, lexicon, kinds):
+# 断片とみなす前後の文字の偏り。「お茶の|水女子大学」は直前2字が、「随時務|める」は直後の
+# 1字がほぼ決まっている。本当の語の前後には助詞や句読点を除いてもいろいろな字が来る。
+FRAGMENT_LEFT = 0.8
+FRAGMENT_RIGHT = 0.5
+
+def phrase_heads(words, spellings, kinds):
+    """実文では多くの語の前に付くのに、辞書の複合語の前部にはほとんど現れない語のうち、
+    副詞的なもの（初めて・対して・結局・全て・当時）。これで始まる語は句とみなす。"""
+    def head(word):
+        for i in range(2, len(word) - 1):
+            if word[:i] in spellings and word[i:] in spellings:
+                return word[:i]
+    seen = Counter(filter(None, map(head, words)))
+    lexical = Counter(filter(None, map(head, spellings)))
+    adverbial = kinds["副詞可能"] - kinds["副詞可能以外"]
+    other = kinds["名詞以外"] - kinds["名詞"]
+    return {h for h, n in seen.items() if n >= 100 and lexical[h] < 0.02 * n
+            and (h in adverbial or h in other or re.search(r"[てでくにず]$", h))}
+
+def corpus_words(rows, lexicon, kinds, known_words, exclude):
     """Wikipedia の本文に出た、辞書が丸ごと持たない語に読みを付ける。
 
-    部品は名詞として使える表記に限る（「撃退する為」「丸い棒」「初めてラジオ番組」のような
-    句を除く）。1字の部品は語の先頭か末尾に1つまで。読みは部品の辞書の読みと、部品が
-    前後に付くときの読みの実例から組み立て、根拠の足りない語は採らない。姓＋名の形の語、
-    固有名詞だけに使う部品を含む語（地名・施設名は geo・station・propernoun の範囲）、
-    時間・空間の字で終わる語も除く。"""
+    部品は名詞として使える表記に限る（「撃退する為」「丸い棒」のような句を除く）。1字の部品は
+    語の先頭か末尾に1つまで。読みは記事冒頭に書かれた読みを優先し、なければ部品の辞書の読みと、
+    部品が前後に付くときの読みの実例から組み立てる。根拠の足りない語は採らない。次も除く。
+    - 副詞的な語で始まる句（初めて動画・対して手術）と、前後の文字が決まっている断片
+    - 姓＋名の形の語、固有名詞だけに使う部品を含む語（geo・station・propernoun の範囲）
+    - 時間・空間の字や「方面・以外・同様」で終わる語、サ変動詞の活用（減少し）
+    - data/corpus-exclude.tsv の語（「*」で始まる行はその文字列を含む語）"""
     readings = corpus.index(lexicon)
     tail, head = corpus.positional(lexicon, readings)
     other = kinds["名詞以外"] - kinds["名詞"]
     proper = kinds["固有名詞"] - kinds["普通名詞"]
     nouns = {w: r for w, r in readings.items() if w not in other and not KANA.fullmatch(w)}
-    for word in attested:
-        if (word in readings or word[-1] in PHRASE_TAILS or word.endswith(PHRASE_TAIL_WORDS)
+    spellings = {w for w in readings if len(w) >= 2} | {w for w in known_words if len(w) >= 2}
+    heads = tuple(phrase_heads([row[0] for row in rows], spellings, kinds))
+    parts_excluded = tuple(w[1:] for w in exclude if w.startswith("*"))
+    for word, _, left, right, lead in rows:
+        # 「減少し」「記載せ」はサ変動詞の活用。名詞の「全消し」「取り寄せ」は残る。
+        # 「変化する温度」のような、する・される を含む語は句。
+        if word[-1] in "しせ" and word[:-1] in readings or re.search(r"する|した|して|され", word):
+            continue
+        if parts_excluded and any(p in word for p in parts_excluded):
+            continue
+        if (word in readings or word in exclude or word[-1] in PHRASE_TAILS
+                or word.endswith(PHRASE_TAIL_WORDS) or word.startswith(heads)
+                or left >= FRAGMENT_LEFT or right >= FRAGMENT_RIGHT
                 or not corpus.NOMINAL.fullmatch(word)):
             continue
         keys, parts = corpus.compose(word, nouns, tail, head)
-        if not keys:
+        if lead:
+            # 記事に書かれた読みを使う。組み立てた読みと違えば記事の読みが正しい。
+            keys = [lead]
+            if not parts:
+                segs = corpus.segmentations(word, nouns)
+                parts = segs[0] if segs else ()
+        if not keys or not parts:
             continue
         single = [i for i, part in enumerate(parts) if len(part) == 1]
         if len(single) > 1 or any(0 < i < len(parts) - 1 for i in single):
@@ -490,43 +651,60 @@ CHECKS.update({
     # 日本語版 Wikipedia の本文に出る語（読みは部品から組み立てる）
     "さいていようけん":"最低要件", "さいしょうようけん":"最小要件", "けんげんふよ":"権限付与",
     "じどうしょうにん":"自動承認", "そしょうようけん":"訴訟要件", "がいとうぎょう":"該当行",
+    "ぜんけし":"全消し", "ぜんけs":"全消",
     # SKK の接尾辞・接頭辞変換用の見出し
     ">ぶそく":"不足", ">しっぱい":"失敗", "むだん>":"無断", ">しゃ":"社",
+    # L から取り込んだ語と、「っ」の送りの扱い
+    "かいいんせい":"会員制", "すべt":"全", "かt":"勝", "たべt":"食べ", "きt":"着", "おもt":"思",
+    # 送り仮名で終わる名詞の送りあり見出し
+    "とりけs":"取り消", "てつづk":"手続",
 })
 
-# plus に入れてはいけない組。L と重複、L の誤登録、根拠のない直積、句の途中での送り。
-ABSENT = {
-    "かいいんせい":"会員制", "できすぎ":"出来杉", "わきあいあい":"和気合い合い",
-    "きやくひょうかりれき":"規約評価履歴", "ひようかいはつてじゅん":"費用開発手順",
-    "もやがk":"靄が", "うしろd":"後ろ",
-}
+# 送り仮名ブロック。（見出し, 送り仮名, そのブロックに入る候補）
+BLOCK_CHECKS = [("すべt", "て", "全"), ("すべt", "っ", "滑"), ("おもt", "っ", "思"), ("かt", "っ", "買")]
 
-def validate(entries, known=()):
+# 入れてはいけない組。L の誤登録、根拠のない直積、句の途中での送り、送りの根拠のない …t。
+ABSENT = [
+    ("できすぎ", "出来杉"), ("わきあいあい", "和気合い合い"),
+    ("きやくひょうかりれき", "規約評価履歴"), ("ひようかいはつてじゅん", "費用開発手順"),
+    ("もやがk", "靄が"), ("うしろd", "後ろ"), ("すべt", "失言"),
+]
+
+def validate(main, wiki, blocks):
+    def words(key):
+        return {word for d in (main, wiki) for word, _ in d.get(key, ())}
+    for key, kana, word in BLOCK_CHECKS:
+        if word not in dict(blocks.get(key, ())).get(kana, ()):
+            raise ValueError(f"検証失敗 {key} の [{kana}] ブロックに {word} がない")
     for key, word in CHECKS.items():
-        if word not in entries.get(key, {}) and (key, word) not in known:
+        if word not in words(key):
             raise ValueError(f"検証失敗 {key} → {word}")
-    for key, word in ABSENT.items():
-        if word in entries.get(key, {}):
+    for key, word in ABSENT:
+        if word in words(key):
             raise ValueError(f"検証失敗 {key} → {word} は収録しない")
-    if not any(w.startswith("北海道札幌市中央区北一条西") for w in entries.get("0600001",{})):
+    if not any(w.startswith("北海道札幌市中央区北一条西") for w in words("0600001")):
         raise ValueError("先頭ゼロの郵便番号がありません")
-    numeric = sum(bool(re.fullmatch(r"[0-9]{7}",k)) for k in entries)
+    numeric = sum(bool(re.fullmatch(r"[0-9]{7}",k)) for k in main)
     if numeric < 100000:
         raise ValueError("郵便番号データが不完全です")
     return numeric
 
-def write_dict(path, entries):
-    header = ";; -*- mode: fundamental; coding: utf-8 -*-\n;; SKK-JISYO.plus. Data credits and licenses accompany this file in NOTICE/.\n"
+def write_dict(path, entries, title, blocks=None):
+    header = (";; -*- mode: fundamental; coding: utf-8 -*-\n"
+              f";; {title}. GPL-3.0-or-later. Data credits and licenses accompany this file in NOTICE/.\n")
     okuri = re.compile(r"^[ぁ-ゖー]+[a-z]+$")
     ari, nasi = [], []
     for key in entries:
         (ari if okuri.fullmatch(key) else nasi).append(key)
     with path.open("w",encoding="utf-8",newline="\n") as f:
         f.write(header)
-        for title, keys in (("okuri-ari",sorted(ari,reverse=True)),("okuri-nasi",sorted(nasi))):
-            f.write(f";; {title} entries.\n")
+        for section, keys in (("okuri-ari",sorted(ari,reverse=True)),("okuri-nasi",sorted(nasi))):
+            f.write(f";; {section} entries.\n")
             for key in keys:
-                f.write(key + " /" + "/".join(entries[key]) + "/\n")
+                line = key + " /" + "".join(w + (";" + n if n else "") + "/" for w, n in entries[key])
+                for kana, words in (blocks or {}).get(key, ()):
+                    line += f"[{kana}/" + "".join(w + "/" for w in words) + "]/"
+                f.write(line + "\n")
 
 def zip_member(archive, name, data):
     # Fixed metadata keeps equal builds byte-identical on the same Python/zlib.
@@ -535,35 +713,30 @@ def zip_member(archive, name, data):
     info.external_attr = 0o100644 << 16
     archive.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=7)
 
-def publish(entries, directory, output):
-    numeric = validate(entries, reference(directory))
+def publish(built, output):
+    main, wiki, blocks = built
+    numeric = validate(main, wiki, blocks)
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         temp = Path(tmp)
-        main = temp / "SKK-JISYO.plus"
-        write_dict(main, entries)
-        proper = (directory / "proper").read_bytes()
-        if not proper.startswith(b";;") or len(proper.splitlines()) < 5000:
-            raise ValueError("固有名詞辞書が不完全です")
-        try:
-            proper_text = proper.decode("utf-8")
-        except UnicodeDecodeError:
-            proper_text = proper.decode("euc_jis_2004")
-        proper = proper_text.replace("coding: euc-jp", "coding: utf-8", 1).encode("utf-8")
+        files = {"SKK-JISYO.plus": main, "SKK-JISYO.plus.wikipedia": wiki}
+        for name, entries in files.items():
+            write_dict(temp / name, entries, name, blocks if name == "SKK-JISYO.plus" else None)
         target = temp / "skk-jisyo-plus.zip"
         with zipfile.ZipFile(target,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=7) as z:
-            zip_member(z, main.name, main.read_bytes())
-            zip_member(z, "SKK-JISYO.propernoun", proper)
+            for name in files:
+                zip_member(z, name, (temp / name).read_bytes())
             zip_member(z, "README.md", (ROOT / "README.md").read_bytes())
             for note in sorted((ROOT / "NOTICE").glob("*.txt")):
                 zip_member(z, "NOTICE/"+note.name, note.read_bytes())
         with zipfile.ZipFile(target) as z:
             if z.testzip() is not None:
                 raise ValueError("ZIP 検証失敗")
-        size = main.stat().st_size
+        sizes = {name: (temp / name).stat().st_size for name in files}
         os.replace(target,output / target.name)
-    print(f"{len(entries):,} 見出し / {numeric:,} 件の7桁見出し / 本体 {size:,} bytes")
-    return size
+    print(f"本体 {len(main):,} 見出し・{sizes['SKK-JISYO.plus']:,} bytes（7桁見出し {numeric:,}）/ "
+          f"Wikipedia {len(wiki):,} 見出し・{sizes['SKK-JISYO.plus.wikipedia']:,} bytes")
+    return sizes
 
 def prune_corpus(directory, source, target=ROOT / "data" / "corpus.tsv"):
     used = set()
@@ -589,7 +762,7 @@ def main():
         if args.prune_corpus:
             prune_corpus(directory, args.prune_corpus)
         else:
-            publish(build(directory), directory, args.output)
+            publish(build(directory), args.output)
 
 if __name__ == "__main__":
     main()

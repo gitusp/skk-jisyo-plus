@@ -92,7 +92,7 @@ def main():
         if args.plus:
             keys = {key for key, _ in args.lookup}
             with zipfile.ZipFile(args.plus) as archive:
-                for name in ("SKK-JISYO.plus", "SKK-JISYO.propernoun"):
+                for name in sorted(n for n in archive.namelist() if n.startswith("SKK-JISYO.")):
                     dictionaries.append((name, parse(archive.read(name).decode("utf-8"), keys)))
         for key, word in args.lookup:
             print(key, word, " ".join(name + ("=有" if word in d.get(key, ()) else "=無") for name, d in dictionaries))
