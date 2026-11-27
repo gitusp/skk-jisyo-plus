@@ -156,9 +156,23 @@ def moz_entries(directory, spellings, common, kinds=None):
                         kinds[head[3]].add(word)
                     if left == right:
                         kinds["名詞" if head[0] == "名詞" else "名詞以外"].add(word)
+                        if head[0] in ("副詞", "連体詞"):
+                            kinds["副詞・連体詞"].add(word)   # 同じ・少し・偶然
                         if head[0] == "名詞":
                             kinds["固有名詞" if head[1] == "固有名詞" else "普通名詞"].add(word)
-                            kinds["副詞可能" if head[1] == "副詞可能" else "副詞可能以外"].add(word)
+                            # 姓の「当時」「一部」は、副詞的な普通名詞の用法を打ち消さない。
+                            if head[1] != "固有名詞":
+                                kinds["副詞可能" if head[1] == "副詞可能" else "副詞可能以外"].add(word)
+                            if head[1] == "サ変接続":
+                                kinds["サ変"].add(word)
+                            if head[1] != "接尾":
+                                kinds["接尾以外の名詞"].add(word)
+                        if len(word) == 1:
+                            # 1字の接頭詞（第・無・未）と、名詞の接尾（家・片・新）。
+                            if head[0] == "接頭詞":
+                                kinds["接頭詞"].add(word)
+                            elif head[:2] == ["名詞", "接尾"]:
+                                kinds["接尾"].add(word)
                 if left == right:
                     lemma = head[0] in ("動詞","形容詞") and head[5] == "基本形"
                     noun = head[0] == "名詞"
@@ -614,16 +628,30 @@ PHRASE_TAILS = set("時後前中内上下外間頃際等側毎")
 PHRASE_TAIL_WORDS = ("以前", "以後", "以降", "以来", "以外", "以上", "以下", "以内", "方面", "方向",
                      "付近", "周辺", "全体", "全部", "全域", "出身", "所属", "在住", "最大", "最小",
                      "最高", "最低", "最長", "最短", "最多", "最少", "最強", "最初", "最後", "向け",
-                     "同様", "並み", "自体", "程度", "多数", "向き", "自身")
+                     "同様", "並み", "自体", "程度", "多数", "向き", "自身",
+                     # 方角と範囲（交差点以東・コルドバ近郊・ロシア全土・海岸線沿い・中国各地）
+                     "以東", "以西", "以南", "以北", "近郊", "全土", "一帯", "各地", "沿い",
+                     # 全体と双方（チームメイト全員・行政全般・選手一同・賛否双方）
+                     "全員", "全般", "一同", "双方", "両方",
+                     # 時期（開業当初・閉館時点・弥生末期・連載終盤・リーグ戦前半・決戦前日・四月下旬）
+                     "当初", "時点", "初期", "末期", "前半", "後半", "序盤", "終盤",
+                     "前日", "当日", "前夜", "上旬", "中旬", "下旬", "初旬", "近辺", "最悪", "最良",
+                     # 数や「の」が続く語（メジャー通算・政界屈指）と、述語（同社在籍・大統領在任）
+                     "通算", "屈指", "在籍", "在任", "在学")
+# 最後の1字の部品が、位置を表す語（機体横・本殿奥・ゴール左）なら句。
+PHRASE_TAIL_PARTS = set("横奥左右脇隣")
 
 # 断片とみなす前後の文字の偏り。「お茶の|水女子大学」は直前2字が、「随時務|める」は直後の
 # 1字がほぼ決まっている。本当の語の前後には助詞や句読点を除いてもいろいろな字が来る。
 FRAGMENT_LEFT = 0.8
 FRAGMENT_RIGHT = 0.5
+# 外国の人名の片側を含む語（クロード・|ガニオン監督、娘セシリー|・…）とみなす割合。
+# 片仮名で始まる語の直前、片仮名で終わる語の直後が・＝である記事の割合を見る。
+NAME_JOINED = 0.5
 
 def phrase_heads(words, spellings, kinds):
     """実文では多くの語の前に付くのに、辞書の複合語の前部にはほとんど現れない語のうち、
-    副詞的なもの（初めて・対して・結局・全て・当時）。これで始まる語は句とみなす。"""
+    副詞的なもの（初めて・対して・結局・全て・当時・同じ・近い）。これで始まる語は句とみなす。"""
     def head(word):
         for i in range(2, len(word) - 1):
             if word[:i] in spellings and word[i:] in spellings:
@@ -631,9 +659,19 @@ def phrase_heads(words, spellings, kinds):
     seen = Counter(filter(None, map(head, words)))
     lexical = Counter(filter(None, map(head, spellings)))
     adverbial = kinds["副詞可能"] - kinds["副詞可能以外"]
-    other = kinds["名詞以外"] - kinds["名詞"]
+    # 名詞の接尾としてだけ載る用法（近い の「〜近い」）は、形容詞の「近い」を名詞にしない。
+    other = kinds["名詞以外"] - kinds["接尾以外の名詞"]
     return {h for h, n in seen.items() if n >= 100 and lexical[h] < 0.02 * n
-            and (h in adverbial or h in other or re.search(r"[てでくにず]$", h))}
+            and (h in adverbial or h in other or h in kinds["副詞・連体詞"]
+                 or re.search(r"[てでくにず]$", h))}
+
+def prefix_only(kinds, tail, head):
+    """語の前にだけ付く1字（第・無・未・横）。Mozc で接頭詞としてだけ使い（名詞の接尾がない）、
+    読みの分かっている連結語でも後ろより前に付くことがずっと多い字。これで終わる語は
+    「学会第|1回」「運行無|し」のような切れ端。"""
+    def count(stats, char):
+        return sum(stats.get(char, {}).values())
+    return {c for c in kinds["接頭詞"] - kinds["接尾"] if count(tail, c) < 0.25 * count(head, c)}
 
 def corpus_words(rows, lexicon, kinds, known_words, exclude):
     """Wikipedia の本文に出た、辞書が丸ごと持たない語に読みを付ける。
@@ -643,7 +681,9 @@ def corpus_words(rows, lexicon, kinds, known_words, exclude):
     部品が前後に付くときの読みの実例から組み立てる。根拠の足りない語は採らない。次も除く。
     - 副詞的な語で始まる句（初めて動画・対して手術）と、前後の文字が決まっている断片
     - 姓＋名の形の語、固有名詞だけに使う部品を含む語（geo・station・propernoun の範囲）
-    - 時間・空間の字や「方面・以外・同様」で終わる語、サ変動詞の活用（減少し）
+    - 時間・空間の字や「方面・以外・同様」で終わる語、サ変動詞の活用（減少し・損傷し手術）
+    - 語の前にだけ付く字で終わる切れ端（学会第・運行無）、外国の人名の片側を含む語（ガニオン監督）
+    - 語の仮名を含まない読み（トンカ豆 → もしくは）
     - data/corpus-exclude.tsv の語（「*」で始まる行はその文字列を含む語）"""
     readings = corpus.index(lexicon)
     tail, head = corpus.positional(lexicon, readings)
@@ -652,11 +692,17 @@ def corpus_words(rows, lexicon, kinds, known_words, exclude):
     nouns = {w: r for w, r in readings.items() if w not in other and not KANA.fullmatch(w)}
     spellings = {w for w in readings if len(w) >= 2} | {w for w in known_words if len(w) >= 2}
     heads = tuple(phrase_heads([row[0] for row in rows], spellings, kinds))
+    # 語の前にだけ付く字（学会第）と位置の字（機体横）。最後の1字の部品がこれなら除く。
+    tail_parts = prefix_only(kinds, tail, head) | PHRASE_TAIL_PARTS
     parts_excluded = tuple(w[1:] for w in exclude if w.startswith("*"))
-    for word, _, left, right, lead in rows:
+    for word, _, left, right, lead, joined_left, joined_right in rows:
         # 「減少し」「記載せ」はサ変動詞の活用。名詞の「全消し」「取り寄せ」は残る。
-        # 「変化する温度」のような、する・される を含む語は句。
+        # 「変化する温度」のような、する・される を含む語は句。「損傷し手術」は連用形で切れる句。
         if word[-1] in "しせ" and word[:-1] in readings or re.search(r"する|した|して|され", word):
+            continue
+        if any(run[i:] in kinds["サ変"] and run[i:] + "し" not in readings
+               for run in re.findall(r"[一-龯々]+(?=し[一-龯々ァ-ヺ])", word)
+               for i in range(len(run) - 1)):
             continue
         if parts_excluded and any(p in word for p in parts_excluded):
             continue
@@ -665,17 +711,23 @@ def corpus_words(rows, lexicon, kinds, known_words, exclude):
                 or left >= FRAGMENT_LEFT or right >= FRAGMENT_RIGHT
                 or not corpus.NOMINAL.fullmatch(word)):
             continue
+        if (KATAKANA.match(word) and joined_left >= NAME_JOINED
+                or KATAKANA.fullmatch(word[-1]) and joined_right >= NAME_JOINED):
+            continue
         keys, parts = corpus.compose(word, nouns, tail, head)
-        if lead:
+        if lead and corpus.spells_out(word, lead):
             # 記事に書かれた読みを使う。組み立てた読みと違えば記事の読みが正しい。
             keys = [lead]
             if not parts:
                 segs = corpus.segmentations(word, nouns)
                 parts = segs[0] if segs else ()
+        keys = [key for key in keys if corpus.spells_out(word, key)]
         if not keys or not parts:
             continue
         single = [i for i, part in enumerate(parts) if len(part) == 1]
         if len(single) > 1 or any(0 < i < len(parts) - 1 for i in single):
+            continue
+        if len(parts) > 1 and parts[-1] in tail_parts:
             continue
         if len(parts) == 2 and parts[0] in kinds["姓"] and parts[1] in kinds["名"]:
             continue
@@ -710,7 +762,7 @@ CHECKS.update({
     # 日本語版 Wikipedia の本文に出る語（読みは部品から組み立てる）
     "さいていようけん":"最低要件", "さいしょうようけん":"最小要件", "けんげんふよ":"権限付与",
     "じどうしょうにん":"自動承認", "そしょうようけん":"訴訟要件", "がいとうぎょう":"該当行",
-    "ぜんけし":"全消し", "ぜんけs":"全消",
+    "ぜんけし":"全消し", "ぜんけs":"全消", "ざしょうじこ":"座礁事故", "しきんかくほ":"資金確保",
     # SKK の接尾辞・接頭辞変換用の見出し
     ">ぶそく":"不足", ">しっぱい":"失敗", "むだん>":"無断", ">しゃ":"社",
     # L から取り込んだ語と、「っ」の送りの扱い
@@ -731,6 +783,13 @@ ABSENT = [
     ("できすぎ", "出来杉"), ("わきあいあい", "和気合い合い"),
     ("きやくひょうかりれき", "規約評価履歴"), ("ひようかいはつてじゅん", "費用開発手順"),
     ("もやがk", "靄が"), ("うしろd", "後ろ"), ("すべt", "失言"),
+    # Wikipedia の本文に出る句と切れ端（副詞的な語で始まる、範囲の語や前にだけ付く字で終わる、
+    # サ変の連用形で切れる）
+    ("とうじえんしゅつ", "当時演出"), ("おなじきげん", "同じ起源"), ("こうさてんいとう", "交差点以東"),
+    ("がっかいだい", "学会第"), ("うんこうなし", "運行無"), ("そんしょうしてじゅつ", "損傷し手術"),
+    # 外国の人名の片側を含む語と、記事冒頭の読みの取り違え
+    ("がにおんかんとく", "ガニオン監督"), ("むすめせしりー", "娘セシリー"), ("もしくは", "トンカ豆"),
+    ("けっこうぜんじつ", "決行前日"),
 ]
 
 def validate(main, wiki, blocks):

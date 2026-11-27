@@ -193,6 +193,29 @@ def part_readings(part, position, readings, tail, head):
     return []   # 1字の部品と、読みの割れる語は位置ごとの実例が要る
 
 
+_LOOSE = str.maketrans("ぢづ", "じず")
+
+
+def _loose(kana):
+    """ゔぁ・ば、ぢ・じ のような書き分けをそろえる（ヴァイオリン は ばいおりん とも打つ）。"""
+    for v, b in (("ゔぁ", "ば"), ("ゔぃ", "び"), ("ゔぇ", "べ"), ("ゔぉ", "ぼ"), ("ゔ", "ぶ")):
+        kana = kana.replace(v, b)
+    return kana.translate(_LOOSE)
+
+
+def spells_out(word, key):
+    """読み key が、word の仮名の部分をその順に含むか。記事冒頭の読みの取り違え
+    （トンカ豆 → もしくは）や原本の誤った読み（ミシガン州 → みしかんしゆう）を除く。"""
+    key, pos = _loose(key), 0
+    for m in re.finditer(r"[ぁ-ゖァ-ヴー]+", word):
+        kana = _loose("".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヴ" else c for c in m.group()))
+        found = key.find(kana, pos)
+        if found < 0:
+            return False
+        pos = found + len(kana)
+    return True
+
+
 def segmentations(word, readings, maxpieces=4, maxlen=10):
     """辞書の表記への分け方のうち、部品数が最少のもの。"""
     best = [None] * (len(word) + 1)
@@ -240,6 +263,8 @@ BUCKETS = 32
 BOUNDARY = set(" \t、。，．,.・：:；;！？!?「」『』（）()[]【】〈〉《》\"'“”‘’|=*#…〜~/")
 # 語の後に普通に続く文字（助詞・助動詞・サ変の活用）。後ろの偏りを数えるときに除く。
 FOLLOW = BOUNDARY | set("のはがをにでともへやかよねなだすさしせ")
+# 外国の人名の継ぎ目（ジャン・ガニオン、ジャン＝ポール）。
+JOIN = set("・=＝")
 
 
 def worker(index_, known, work, queue, results):
@@ -281,6 +306,14 @@ def share(counter, skip):
     total = sum(counter.values())
     top = max((c for k, c in counter.items() if k and not (set(k) & skip)), default=0)
     return top / total if total else 0.0
+
+
+def joined(counter, at):
+    """前後の文字（at は直前なら -1、直後なら 0）が人名の継ぎ目（・＝）である割合。
+    「クロード・|ガニオン監督」「娘セシリー|・…」のような、人名の片側を含む語で高い。"""
+    total = sum(counter.values())
+    hits = sum(c for k, c in counter.items() if k[at:][:1] in JOIN)
+    return hits / total if total else 0.0
 
 
 def articles(stream):
@@ -367,15 +400,20 @@ def scan(args):
         for word in keep:
             lead = readings.get(word)
             rows.append((word, counts[word], share(left[word], BOUNDARY),
-                         share(right[word], FOLLOW), lead.most_common(1)[0][0] if lead else ""))
+                         # 同数の読みは五十音順で選び、走査の順に左右されないようにする（網代村）。
+                         share(right[word], FOLLOW), min(lead, key=lambda k: (-lead[k], k)) if lead else "",
+                         joined(left[word], -1), joined(right[word], 0)))
         del counts, left, right
     rows.sort(key=lambda r: (-r[1], r[0]))
     with open(args.output, "w", encoding="utf-8", newline="\n") as f:
         f.write(f"# 日本語版 Wikipedia {totals[0]:,} 記事のうち、SKK-JISYO.L が丸ごと持たない語。"
-                f"列は 語・記事数（{args.min_df} 以上）・直前2字の偏り・直後1字の偏り・記事冒頭の読み。"
+                f"列は 語・記事数（{args.min_df} 以上）・直前2字の偏り・直後1字の偏り・記事冒頭の読み・"
+                f"直前が・＝の割合・直後が・＝の割合（どちらも 0 なら省く）。"
                 f"L 収録語の出現 {totals[1]:,}、未収録語の出現 {totals[2]:,}。\n")
-        for word, count, l, r, reading in rows:
-            f.write(f"{word}\t{count}\t{l:.2f}\t{r:.2f}\t{reading}\n")
+        for word, count, l, r, reading, jl, jr in rows:
+            # 継ぎ目の割合はどちらも 0 なら書かない（多くの語は古い形式の5列のまま）。
+            joints = f"\t{jl:.2f}\t{jr:.2f}" if f"{jl:.2f}{jr:.2f}" != "0.000.00" else ""
+            f.write(f"{word}\t{count}\t{l:.2f}\t{r:.2f}\t{reading}{joints}\n")
     if not args.keep_work:
         shutil.rmtree(work, ignore_errors=True)
     print(f"{len(rows):,} 語を {args.output} に書いた", file=sys.stderr)
@@ -383,12 +421,15 @@ def scan(args):
 
 # ---- report ---------------------------------------------------------------
 def load_corpus(path, full=False):
-    """corpus.tsv の (語, 記事数)。full なら (語, 記事数, 前の偏り, 後の偏り, 冒頭の読み)。"""
+    """corpus.tsv の (語, 記事数)。full なら (語, 記事数, 前の偏り, 後の偏り, 冒頭の読み,
+    前が・＝の割合, 後が・＝の割合)。古い形式の欠けた列は 0。"""
     rows = []
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if line and not line.startswith("#"):
-            cols = line.split("\t") + ["0", "0", ""]
-            row = cols[0], int(cols[1]), float(cols[2]), float(cols[3]), cols[4]
+            cols = line.split("\t")
+            cols += [""] * (7 - len(cols))
+            ratio = [float(cols[i] or 0) for i in (2, 3, 5, 6)]
+            row = (cols[0], int(cols[1]), ratio[0], ratio[1], cols[4], *ratio[2:])
             rows.append(row if full else row[:2])
     return rows
 
