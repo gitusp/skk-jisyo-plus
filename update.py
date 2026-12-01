@@ -26,7 +26,7 @@ SOURCES = {
     "net.tsv": RAW + "ncaq/dic-nico-intersection-pixiv/master/public/dic-nico-intersection-pixiv-google.txt",
     "edict2": RAW + "skk-dev/dict/master/SKK-JISYO.edict2",
     "proper": RAW + "skk-dev/dict/master/SKK-JISYO.propernoun",
-    # 併用前提の L と、L 編纂で確認された誤登録。照合と根拠にだけ使い、語は複製しない。
+    # L は候補をそのまま収録する。wrong は L 編纂で確認された誤登録で、除外の照合にだけ使う。
     "L": RAW + "skk-dev/dict/master/SKK-JISYO.L",
     "wrong": RAW + "skk-dev/dict/master/SKK-JISYO.wrong",
     "post.zip": "https://www.post.japanpost.jp/service/search/zipcode/download/utf/zip/utf_ken_all.zip",
@@ -902,7 +902,8 @@ def validate(main, wiki, blocks):
 
 def write_dict(path, entries, title, blocks=None):
     header = (";; -*- mode: fundamental; coding: utf-8 -*-\n"
-              f";; {title}. GPL-3.0-or-later. Data credits and licenses accompany this file in NOTICE/.\n")
+              f";; {title}. GPL-3.0-only, see LICENSE. Modified 2026 and later from the sources in NOTICE/sources.txt.\n"
+              ";; Source and build scripts: https://github.com/gitusp/skk-jisyo-plus\n")
     okuri = re.compile(r"^[ぁ-ゖー]+[a-z]+$")
     ari, nasi = [], []
     for key in entries:
@@ -938,6 +939,7 @@ def publish(built, output):
             for name in files:
                 zip_member(z, name, (temp / name).read_bytes())
             zip_member(z, "README.md", (ROOT / "README.md").read_bytes())
+            zip_member(z, "LICENSE", (ROOT / "LICENSE").read_bytes())
             for note in sorted((ROOT / "NOTICE").glob("*.txt")):
                 zip_member(z, "NOTICE/"+note.name, note.read_bytes())
         with zipfile.ZipFile(target) as z:

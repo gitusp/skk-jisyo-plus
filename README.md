@@ -13,7 +13,7 @@ plus が L を含むので、**SKK-JISYO.L は登録しない**（併用する�
 
 macSKK では設定の「辞書」から辞書フォルダを開き、展開した辞書を置いて有効にする。DDSKK や skkeleton では、利用中の辞書一覧に登録する。
 
-配布する辞書は L を含むため GPL-3.0-or-later。出典と各原本のライセンスは [NOTICE/sources.txt](NOTICE/sources.txt) にある。
+配布する辞書と、このリポジトリのスクリプトと data/ は GPL-3.0-only で、全文は [LICENSE](LICENSE) にある。辞書が取り込む CC BY-SA 4.0 の原本は GPL 第3版にだけ互換なので、「以降の版」は付けない。出典と各原本のライセンスは [NOTICE/sources.txt](NOTICE/sources.txt) にある。
 
 ### 「っ」から始まる送り
 
@@ -99,7 +99,7 @@ python3 update.py --prune-corpus corpus-full.tsv
 
 ## 更新
 
-GitHub の **Actions → Update dictionaries → Run workflow** を押すと、配布元から取り直し、検証を通った ZIP をリポジトリに反映する。ローカルで更新する場合は Python 3.9 以降でリポジトリ直下から実行する。依存パッケージ、API キー、アカウント登録は不要。
+GitHub の **Actions → Update dictionaries → Run workflow** を押すと、配布元から取り直し、検証を通った ZIP をリポジトリに反映する。同じワークフローは毎月1日にも自動で走る。JMdict の配布元 EDRDG のライセンスが、定期的に更新する手順を求めているため。ローカルで更新する場合は Python 3.9 以降でリポジトリ直下から実行する。依存パッケージ、API キー、アカウント登録は不要。
 
 ```sh
 python3 update.py
