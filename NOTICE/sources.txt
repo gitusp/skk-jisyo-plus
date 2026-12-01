@@ -1,11 +1,12 @@
 SKK-JISYO.plus と SKK-JISYO.plus.wikipedia の出典とライセンス
 
-配布する2つの辞書は SKK-JISYO.L を取り込んでいるため、GNU General Public License version 3 以降（GPL-3.0-or-later、全文は GPL-3.0.txt）で配布する。下記の原本のうち CC BY-SA 4.0 のものは GPLv3 への片方向の互換性により、CC BY-SA 3.0 のものは 4.0 での翻案を経て、許諾型・パブリックドメインのものはそのまま組み込んでいる。各原本の表示は以下と同梱のファイルの通り。
+配布する2つの辞書は、SKK-JISYO.L（GPL-2.0 以降）と CC BY-SA 4.0 の原本を取り込んでいるため、GNU General Public License version 3（GPL-3.0-only、全文は LICENSE）で配布する。CC BY-SA 4.0 から GPL への互換性は GPLv3 への片方向だけが認められているので、「以降の版」は付けない。許諾型・パブリックドメインの原本はそのまま組み込んでいる。各原本の表示は以下と同梱のファイルの通り。
+https://wiki.creativecommons.org/wiki/ShareAlike_compatibility:_GPLv3
 
 ・SKK-JISYO.L（SKK Development Team ほか、GPL-2.0 以降）。候補と注釈、数値変換・プログラム実行の候補を L の並びのまま収録した。L の編纂で誤登録とされた組（SKK-JISYO.wrong）を除き、「…t」の見出しに送り仮名ブロック（「っ」で送る候補と た行で送る候補の区別）を付けた。原本のヘッダーを SKK-JISYO.L-header.txt に収録。
 https://github.com/skk-dev/dict
 
-・JMdict は James William Breen および Electronic Dictionary Research and Development Group（EDRDG）の辞書。一般語・表記・定型句に使用。SKK 形式版は KeenS/SKK_JISYO.wiktionary の SKK-JISYO.jmdict、定型句の読みと表記は jkindrix/japanese-language-data の expressions.json より。日本語版 Wiktionary の投稿者による語彙は KeenS の SKK-JISYO.wiktionary より。原資料を統合し、送り境界の別見出しを作成。
+・JMdict は James William Breen および Electronic Dictionary Research and Development Group（EDRDG）の辞書。一般語・表記・定型句に使用。SKK 形式版は KeenS/SKK_JISYO.wiktionary の SKK-JISYO.jmdict、定型句の読みと表記は jkindrix/japanese-language-data の expressions.json より。日本語版 Wiktionary の投稿者による語彙は KeenS の SKK-JISYO.wiktionary より。原資料を統合し、送り境界の別見出しを作成。EDRDG のライセンス文書の写しを EDRDG-licence.txt に収録。GitHub Actions のワークフローが毎月1日に原本を取り直して辞書を作り直し、これを EDRDG のライセンスが求める定期的な更新の手順とする。
 https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project
 https://www.edrdg.org/edrdg/licence.html
 https://ja.wiktionary.org/
@@ -13,19 +14,20 @@ https://github.com/KeenS/SKK_JISYO.wiktionary
 https://github.com/jkindrix/japanese-language-data
 CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/
 
-・SKK-JISYO.edict2 は James William Breen、Electronic Dictionary Research and Development Group および SKK Development Team による英和辞書。リポジトリ原本の明示する CC BY-SA 3.0 に基づく。英字キーの小文字別名を追加した。原本ヘッダーを edict2-notice.txt に収録。
+・SKK-JISYO.edict2 は James William Breen と Electronic Dictionary Research and Development Group（EDRDG）の EDICT を、SKK Development Team が SKK 形式の英和辞書に機械的に変換したもの。EDRDG は EDICT とその派生データを CC BY-SA 4.0 で提供しており、それに基づいて収録する。英字キーの小文字別名を追加した。原本ヘッダー（変換当時の CC BY-SA 3.0 の表示を含む）を edict2-notice.txt に収録。
 https://github.com/skk-dev/dict/blob/master/SKK-JISYO.edict2
-https://creativecommons.org/licenses/by-sa/3.0/
+https://www.edrdg.org/edrdg/licence.html
+CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/
 
 ・Google Mozc のオープンソース辞書から読み・表記・品詞・コストを抽出。名詞と活用語の基本形、名詞の連結語、手修正の語彙を収録した。原本の Google、NAIST・ICOT、沖縄辞書の表示は Mozc-license.txt と Mozc-dictionary.txt を参照。
 https://github.com/google/mozc/tree/master/src/data
 
-・ニコニコ大百科およびピクシブ百科事典の共通見出し。ncaq/dic-nico-intersection-pixiv の Google IME 用ファイルを SKK に変換し、英数字表記には英字別名を追加した。生成元の説明と条件は次の通り。
+・ニコニコ大百科およびピクシブ百科事典の共通見出し。ncaq/dic-nico-intersection-pixiv の Google IME 用ファイルを SKK に変換し、英数字表記には英字別名を追加した。生成元の README のライセンス節は「コード部分はMITライセンスです。生成物はスクレイピング結果を利用している都合上、著作権は主張しません。」としている。
 https://github.com/ncaq/dic-nico-intersection-pixiv#ライセンス
 https://dic.nicovideo.jp/
 https://dic.pixiv.net/
 
-・日本郵便株式会社「住所の郵便番号（1レコード1行、UTF-8形式）」。住所の結合、汎用町域の省略、ハイフン付き・なしの見出し作成を行った。
+・日本郵便株式会社「住所の郵便番号（1レコード1行、UTF-8形式）」。住所の結合、汎用町域の省略、ハイフン付き・なしの見出し作成を行った。配布元は「郵便番号データに限っては日本郵便株式会社は著作権を主張しません。自由に配布していただいて結構です。」としている。
 https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html
 https://www.post.japanpost.jp/service/search/zipcode/download/utf-readme.html
 
